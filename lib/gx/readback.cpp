@@ -134,10 +134,11 @@ GXBool capture_copies(AuroraReadbackStream stream, const AuroraReadbackCopySrc* 
   return GX_TRUE;
 }
 
+// Delivers whatever the stream's captures have published, whether or not the EFB gather and copy
+// packing are available: without them (on a GPU without the core features, or with MSAA) peeks
+// and copies are refused when they are captured, while color and XFB captures, plain texture
+// copies of single-sampled textures, still publish.
 GXBool get(AuroraReadbackStream stream, AuroraReadbackDest* dests, u32 count) {
-  if (!supported()) {
-    return undelivered(dests, count);
-  }
   if (!valid_stream(stream) || dests == nullptr || count == 0 ||
       std::any_of(dests, dests + count, [](const auto& d) { return d.dest == nullptr; })) {
     Log.warn("invalid read arguments");

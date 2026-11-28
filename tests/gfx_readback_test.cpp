@@ -515,6 +515,39 @@ TEST_F(ReadbackGpuTest, CaptureObservesItsCommandStreamPosition) {
   AuroraReadbackDestroyStream(copies);
 }
 
+TEST_F(ReadbackGpuTest, XfbCaptureIsDeliveredWithoutTheComputeReadback) {
+  // With MSAA (or without core features) the EFB gather and copy packing are unavailable; an XFB
+  // capture copies a single-sampled texture and is still delivered.
+  const auto stream = AuroraReadbackCreateStream();
+  // Each channel's top two bits repeat in its bottom two, so a 6-bit EFB format keeps the colour.
+  constexpr GXColor Clear{0x24, 0x55, 0xAA, 0xFF};
+  run_frame([&] {
+    GXSetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
+    GXSetCopyClear(Clear, 0xFFFFFF);
+  });
+
+  rb::set_supported(false);
+  u32 width = 0;
+  u32 height = 0;
+  run_frame([&] { EXPECT_TRUE(AuroraReadbackCaptureXfb(stream, 7, &width, &height)); });
+  const bool published = wait_published(stream);
+  std::vector<u8> pixels(size_t{width} * height * 4);
+  AuroraReadbackDest result{7, pixels.data(), static_cast<u32>(pixels.size())};
+  const GXBool delivered = pixels.empty() ? GX_FALSE : AuroraReadbackGet(stream, &result, 1);
+  rb::set_supported(true);
+
+  ASSERT_GT(width, 0u);
+  ASSERT_GT(height, 0u);
+  ASSERT_TRUE(published);
+  ASSERT_TRUE(delivered);
+  ASSERT_TRUE(result.found);
+  const size_t middle = (size_t{height} / 2 * width + width / 2) * 4;
+  EXPECT_EQ(pixels[middle + 0], Clear.r);
+  EXPECT_EQ(pixels[middle + 1], Clear.g);
+  EXPECT_EQ(pixels[middle + 2], Clear.b);
+  AuroraReadbackDestroyStream(stream);
+}
+
 // Runs one job directly on the GPU and waits for its publication.
 std::shared_ptr<const rb::Packet> run_job(const std::shared_ptr<rb::Job>& job, AuroraReadbackStream stream) {
   gfx::detail::FramePacket frame;
