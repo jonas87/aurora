@@ -1411,9 +1411,11 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
     if (!needsTevTexCoord && !needsTextureSample) {
       continue;
     }
+    // The stage's coordinate takes part in its indirect result whether or not the stage samples a
+    // texture: a map ordered with GX_TEX_DISABLE (decoded as no map) skips only the lookup, and its
+    // coordinate still feeds a dynamic matrix and the coordinate the next stage adds to.
     const bool hasBaseTexCoord = stage.texCoordId != GX_TEXCOORD_NULL;
     const bool hasBaseTexture = stage.texMapId != GX_TEXMAP_NULL;
-    const bool hasBaseCoord = hasBaseTexCoord && hasBaseTexture;
     std::string uvIn;
     if (needsTevTexCoord) {
       fragmentFnPre += fmt::format("\n    // TEV stage {} indirect", i);
@@ -1476,7 +1478,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
               "dot(vec3f(ind{0}_c0.yw, ind{0}_c1.y), ind{0}_coord)"
               ") * ind{0}_c1.z",
               i);
-        } else if (stage.indTexMtxId >= GX_ITM_S0 && stage.indTexMtxId <= GX_ITM_S2 && hasBaseCoord) {
+        } else if (stage.indTexMtxId >= GX_ITM_S0 && stage.indTexMtxId <= GX_ITM_S2 && hasBaseTexCoord) {
           // Dynamic S: result = scaled texcoord * ind_coord.x * scale / 256
           u32 mtxIdx = stage.indTexMtxId - GX_ITM_S0;
           u32 regTexCoord = underlying(stage.texCoordId);
@@ -1484,7 +1486,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
               "tex{1}_uv * ubuf.texcoord_scale[{1}].xy * ind{0}_coord.x"
               " * ubuf.ind_mtx[{2}][1][2] / 256.0",
               i, regTexCoord, mtxIdx);
-        } else if (stage.indTexMtxId >= GX_ITM_T0 && stage.indTexMtxId <= GX_ITM_T2 && hasBaseCoord) {
+        } else if (stage.indTexMtxId >= GX_ITM_T0 && stage.indTexMtxId <= GX_ITM_T2 && hasBaseTexCoord) {
           // Dynamic T: result = scaled texcoord * ind_coord.y * scale / 256
           u32 mtxIdx = stage.indTexMtxId - GX_ITM_T0;
           u32 regTexCoord = underlying(stage.texCoordId);
@@ -1520,7 +1522,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
         }
       };
       std::string baseCoordExpr;
-      if (hasBaseCoord) {
+      if (hasBaseTexCoord) {
         u32 texCoordId = underlying(stage.texCoordId);
         if (useSimpleCoords) {
           baseCoordExpr = fmt::format("tex{}_uv", texCoordId);
