@@ -349,12 +349,15 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept 
   const double bottom =
       map_logical(static_cast<double>(logicalScissor.y) + logicalScissor.height, mappedSize.y, logicalSize.y);
 
-  const auto mappedLeft = std::clamp(static_cast<int32_t>(std::floor(left)), 0, static_cast<int32_t>(targetWidth));
-  const auto mappedTop = std::clamp(static_cast<int32_t>(std::floor(top)), 0, static_cast<int32_t>(targetHeight));
-  const auto mappedRight =
-      std::clamp(static_cast<int32_t>(std::ceil(right)), mappedLeft, static_cast<int32_t>(targetWidth));
-  const auto mappedBottom =
-      std::clamp(static_cast<int32_t>(std::ceil(bottom)), mappedTop, static_cast<int32_t>(targetHeight));
+  // The box holds the pixels whose centres its edges enclose, as the rasteriser draws for a viewport with the same
+  // edges, so that a copy takes exactly the pixels such a viewport drew and boxes that share an edge share no pixel.
+  // Where an edge falls inside a pixel (320 of an 848-wide frame on 1280 pixels is 483.02), rounding outward took a
+  // pixel column the viewport had left undrawn, and a clamped texture of the copy spread it along its edge.
+  const auto pixelEdge = [](double edge) { return static_cast<int32_t>(std::ceil(edge - 0.5)); };
+  const auto mappedLeft = std::clamp(pixelEdge(left), 0, static_cast<int32_t>(targetWidth));
+  const auto mappedTop = std::clamp(pixelEdge(top), 0, static_cast<int32_t>(targetHeight));
+  const auto mappedRight = std::clamp(pixelEdge(right), mappedLeft, static_cast<int32_t>(targetWidth));
+  const auto mappedBottom = std::clamp(pixelEdge(bottom), mappedTop, static_cast<int32_t>(targetHeight));
 
   return {
       .x = mappedLeft,
