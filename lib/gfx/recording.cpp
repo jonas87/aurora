@@ -697,6 +697,19 @@ const XfbImage* displayed_xfb() noexcept {
   return latest;
 }
 
+// The frame buffer the frame's own display copy started last, which each of a frame's encodings writes; null when
+// the frame made no display copy. The video interface may show an earlier frame's.
+const XfbImage* frame_xfb(uint64_t frameId) noexcept {
+  const XfbImage* latest = nullptr;
+  for (const auto& image : g_xfbImages) {
+    if (image.texture.view && image.startFrame == frameId &&
+        (latest == nullptr || image.startOrder > latest->startOrder)) {
+      latest = &image;
+    }
+  }
+  return latest;
+}
+
 // The source fits within the largest part of the target with the area's aspect ratio (0: the whole target).
 present::Request record_present(present::TargetSnapshot target, webgpu::TextureWithSampler source, bool resample = true,
                                 double areaAspect = 0.0) {
@@ -806,7 +819,9 @@ void record_xfb_present(imgui::DrawData drawData, wgpu::BindGroup rmlBindGroup, 
   const bool resample = !rmlBindGroup || rmlOverlay;
   auto source = xfb_present_source();
   if (frame.viewCount != 0) {
-    frame.viewSource = source;
+    // Each view's picture is the frame's own, as each encoding leaves it in the frame buffer the frame drew.
+    const auto* own = frame_xfb(frame.frameId);
+    frame.viewSource = own != nullptr ? own->texture : source;
   }
   auto request = record_present(efb.xfb, std::move(source), resample, efb::aspect_lock());
   request.primary = true;
