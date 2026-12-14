@@ -21,4 +21,24 @@ wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilit
 /// Returns the application's current vsync mode.
 bool vsync_enabled() noexcept;
 
+/// The device Aurora renders with and its queue; null before aurora_initialize and after aurora_shutdown. A program
+/// may record and submit its own work on them, as the frame output callback does.
+wgpu::Device device() noexcept;
+wgpu::Queue queue() noexcept;
+
+/// A frame's output: the texture its primary present shows (the external frame buffer as the window gets it), with
+/// its size and format.
+struct FrameOutput {
+  wgpu::Texture texture;
+  wgpu::Extent3D size;
+  wgpu::TextureFormat format;
+};
+
+using FrameOutputCallback = void (*)(const FrameOutput& output, void* user);
+
+/// Calls callback on the render worker for each frame that presents, once the frame's work is submitted to the queue
+/// and before the present, so that the program can copy the frame elsewhere (an OpenXR swapchain). The texture stays
+/// unchanged until the callback returns. Null removes the callback.
+void set_frame_output_callback(FrameOutputCallback callback, void* user) noexcept;
+
 } // namespace aurora::webgpu

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <map>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,6 +32,9 @@
 #ifdef WEBGPU_DAWN
 #include "../dawn/TracyPlatform.hpp"
 #include <dawn/native/DawnNative.h>
+#ifdef _WIN32
+#include <dawn/native/D3DBackend.h>
+#endif
 #endif
 
 namespace aurora::webgpu {
@@ -260,6 +264,10 @@ uint32_t sampler_mode(AuroraSampler sampler) noexcept {
 } // namespace
 
 bool vsync_enabled() noexcept { return g_vsyncEnabled.load(std::memory_order_acquire); }
+
+wgpu::Device device() noexcept { return g_device; }
+
+wgpu::Queue queue() noexcept { return g_queue; }
 
 wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilities) noexcept {
   return select_present_mode(capabilities, vsync_enabled());
@@ -872,12 +880,23 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
     return false;
   }
   {
-    const wgpu::RequestAdapterOptions options{
+    wgpu::RequestAdapterOptions options{
         .featureLevel = wgpu::FeatureLevel::Compatibility,
         .powerPreference = wgpu::PowerPreference::HighPerformance,
         .backendType = backend,
         .compatibleSurface = startupSurface,
     };
+#if defined(WEBGPU_DAWN) && defined(_WIN32)
+    // The adapter the program names (AuroraConfig::adapterLuid), on the D3D backends that know adapters by LUID.
+    dawn::native::d3d::RequestAdapterOptionsLUID luidOptions;
+    if (g_config.adapterLuid != 0 &&
+        (backend == wgpu::BackendType::D3D12 || backend == wgpu::BackendType::D3D11)) {
+      static_assert(sizeof(luidOptions.adapterLUID) == sizeof(g_config.adapterLuid));
+      std::memcpy(&luidOptions.adapterLUID, &g_config.adapterLuid, sizeof(luidOptions.adapterLUID));
+      options.nextInChain = &luidOptions;
+      Log.info("Requesting the adapter with LUID {:016x}", g_config.adapterLuid);
+    }
+#endif
     Log.info("Requesting adapter\n  Feature level: {}\n  Power preference: {}\n  Backend: {}\n  Compatible surface: {}",
              magic_enum::enum_name(options.featureLevel), magic_enum::enum_name(options.powerPreference),
              magic_enum::enum_name(options.backendType), static_cast<bool>(options.compatibleSurface));
@@ -1007,6 +1026,13 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
         requiredFeatures.push_back(feature);
       }
 #endif
+      // The program's optional features (AuroraConfig::optionalFeatures) that the adapter has.
+      for (uint32_t i = 0; i < g_config.optionalFeatureCount; ++i) {
+        if (static_cast<uint32_t>(feature) == g_config.optionalFeatures[i] &&
+            std::find(requiredFeatures.begin(), requiredFeatures.end(), feature) == requiredFeatures.end()) {
+          requiredFeatures.push_back(feature);
+        }
+      }
     }
     std::string featureList;
     for (auto featureName : requiredFeatures) {

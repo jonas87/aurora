@@ -28,10 +28,30 @@
 #include <utility>
 #include <vector>
 
+#include <aurora/webgpu.hpp>
 #include <tracy/Tracy.hpp>
 #include <magic_enum.hpp>
 
 namespace aurora::gfx {
+namespace {
+// The program's frame output callback (webgpu::set_frame_output_callback), which the render worker calls.
+std::mutex g_frameOutputMutex;
+webgpu::FrameOutputCallback g_frameOutputCallback = nullptr;
+void* g_frameOutputUser = nullptr;
+
+void output_frame(const present::Request& request) {
+  std::lock_guard lock{g_frameOutputMutex};
+  if (g_frameOutputCallback == nullptr || !request.primary || !request.source.texture) {
+    return;
+  }
+  const webgpu::FrameOutput output{
+      .texture = request.source.texture,
+      .size = request.source.size,
+      .format = request.source.format,
+  };
+  g_frameOutputCallback(output, g_frameOutputUser);
+}
+} // namespace
 using namespace detail;
 using webgpu::g_device;
 using webgpu::g_instance;
@@ -722,6 +742,7 @@ void end_frame(EndFrameCallback callback) {
       callback(encoder, std::move(afterSubmitCallbacks));
     }
     for (const auto& request : packet.presents) {
+      output_frame(request);
       present::submit(request);
     }
     webgpu::gpu_prof::frame_end();
@@ -772,3 +793,11 @@ float calculate_fps() noexcept {
 
 const AuroraStats* aurora_get_stats() { return &aurora::gfx::detail::resources().stats; }
 float aurora_get_fps() { return aurora::gfx::calculate_fps(); }
+
+namespace aurora::webgpu {
+void set_frame_output_callback(FrameOutputCallback callback, void* user) noexcept {
+  std::lock_guard lock{gfx::g_frameOutputMutex};
+  gfx::g_frameOutputCallback = callback;
+  gfx::g_frameOutputUser = user;
+}
+} // namespace aurora::webgpu

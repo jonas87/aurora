@@ -177,6 +177,18 @@ typedef struct {
   bool allowTextureDumps;
   bool allowCpuAdapter;
   /*
+   * The adapter to render with on the D3D11 and D3D12 backends, by its LUID (as DXGI gives it); 0 takes the one the
+   * backend picks. A program that shares the device with another API (an OpenXR runtime's D3D binding) names the
+   * adapter that API requires.
+   */
+  uint64_t adapterLuid;
+  /*
+   * WebGPU features (WGPUFeatureName values) the device enables where the adapter supports them, beside those Aurora
+   * enables itself; the program asks the device which it got (wgpu::Device::HasFeature).
+   */
+  const uint32_t* optionalFeatures;
+  uint32_t optionalFeatureCount;
+  /*
    * Emulate GXCopyDisp with a persistent XFB texture.
    * If false, the EFB contents at aurora_end_frame are presented.
    */
