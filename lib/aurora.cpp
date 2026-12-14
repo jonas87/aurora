@@ -13,6 +13,7 @@
 #include "gx/fifo.hpp"
 #include "gx/gx.hpp"
 #include "gx/texture.hpp"
+#include "gx/views.hpp"
 #include "imgui.hpp"
 #include "webgpu/gpu.hpp"
 #include "webgpu/gpu_prof.hpp"
@@ -277,6 +278,7 @@ bool begin_frame() noexcept {
 
   // Apply pending viewport policy before beginning the frame
   gx::update();
+  gx::views::begin_frame();
   if (!gfx::begin_frame()) {
     return false;
   }

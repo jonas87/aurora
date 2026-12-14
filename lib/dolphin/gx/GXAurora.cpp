@@ -10,6 +10,7 @@
 #include "../../gx/fifo.hpp"
 #include "../../gx/readback.hpp"
 #include "../../gx/texture.hpp"
+#include "../../gx/views.hpp"
 
 static void GXWriteString(const char* label) {
   auto length = strlen(label);
@@ -56,6 +57,13 @@ void AuroraSetDrawsBlocking(bool blocking) {
   GX_WRITE_AURORA(GX_AURORA_SET_DRAWS_BLOCKING);
   GX_WRITE_U8(blocking);
 }
+
+void GXSetViewKind(GXAuroraViewKind kind) {
+  GX_WRITE_AURORA(GX_AURORA_SET_VIEW_KIND);
+  GX_WRITE_U8(kind);
+}
+
+void AuroraSetViews(const AuroraViews* views) { aurora::gx::views::set(views); }
 
 void AuroraReserveCopyTextures(GXTexFmt format, u32 divisor, u32 count, GXBool paletteResults) {
   aurora::gx::texture::reserve_copy_textures(format, divisor, count, paletteResults != GX_FALSE);

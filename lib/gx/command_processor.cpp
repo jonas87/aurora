@@ -10,6 +10,7 @@
 #include "regs.hpp"
 #include "shader_info.hpp"
 #include "texture.hpp"
+#include "views.hpp"
 
 #include <tracy/Tracy.hpp>
 
@@ -130,6 +131,8 @@ struct DrawCache {
   u8 lineMode = 0;
   bool hasPipeline = false;
   gfx::Range uniformRange{};
+  // The distance from the uniform block to its copy for each of the frame's views, 0 without copies.
+  u32 viewStride = 0;
   // The current position matrix the uniform block was built with: a compact block holds that matrix
   // (ShaderInfo::compactMatrices).
   u32 uniformPnMtx = 0;
@@ -434,7 +437,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
   const bool uniformValid = (state.dirty & DirtyUniform) == 0 && cache.uniformRange.size != 0 &&
                             (!cache.shaderInfo.compactMatrices || cache.uniformPnMtx == state.currentPnMtx);
   if (!uniformValid) {
-    cache.uniformRange = build_uniform(cache.shaderInfo);
+    cache.uniformRange = build_uniform(cache.shaderInfo, cache.viewStride);
     cache.uniformPnMtx = state.currentPnMtx;
     state.dirty &= ~DirtyUniform;
   }
@@ -465,6 +468,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
       .vertRange = vertRange,
       .idxRange = idxRange,
       .uniformRange = cache.uniformRange,
+      .viewStride = cache.viewStride,
       .immediateData = immediates,
       .vtxCount = vtxCount,
       .indexCount = numIndices,
@@ -536,6 +540,44 @@ static float read_vertex_component(const u8* data, GXCompType type, u8 frac, boo
   return value / static_cast<float>(1u << frac);
 }
 
+// The depth plane z = a * x + b * y + c, in normalised device coordinates, through three points in view space as a
+// projection takes them; a constant depth if they are collinear on screen. False where a point has w = 0.
+static bool coplanar_plane(const std::array<std::array<float, 4>, 3>& view, const Mat4x4<float>& proj,
+                           Vec4<float>& plane) noexcept {
+  float x[3];
+  float y[3];
+  float z[3];
+  for (u32 v = 0; v < 3; ++v) {
+    float clip[4];
+    for (u32 r = 0; r < 4; ++r) {
+      const auto& row = proj[r];
+      clip[r] = row[0] * view[v][0] + row[1] * view[v][1] + row[2] * view[v][2] + row[3] * view[v][3];
+    }
+    if (clip[3] == 0.f) {
+      return false;
+    }
+    x[v] = clip[0] / clip[3];
+    y[v] = clip[1] / clip[3];
+    z[v] = clip[2] / clip[3];
+  }
+
+  const float dx1 = x[1] - x[0];
+  const float dy1 = y[1] - y[0];
+  const float dz1 = z[1] - z[0];
+  const float dx2 = x[2] - x[0];
+  const float dy2 = y[2] - y[0];
+  const float dz2 = z[2] - z[0];
+  const float det = dx1 * dy2 - dx2 * dy1;
+  float a = 0.f;
+  float b = 0.f;
+  if (std::abs(det) > 1e-12f) {
+    a = (dz1 * dy2 - dz2 * dy1) / det;
+    b = (dx1 * dz2 - dx2 * dz1) / det;
+  }
+  plane = Vec4{a, b, z[0] - a * x[0] - b * y[0], 0.f};
+  return true;
+}
+
 // ZFreeze: latches the depth plane of a triangle culled by GX_CULL_ALL from its first three
 // vertices, which the co-planar triangles that follow take (GXSetCoPlanar). The positions are
 // transformed as the vertex shader transforms them, by the current position matrix and the
@@ -581,11 +623,8 @@ static void latch_coplanar_plane(GXVtxFmt fmt, std::span<const u8> vertexData, u
   if (matrixIndex < MaxPnMtx) {
     matrix = g_gxState.pnMtx[matrixIndex].pos;
   }
-  const auto proj = uploaded_projection();
 
-  float x[3];
-  float y[3];
-  float z[3];
+  std::array<std::array<float, 4>, 3> view{};
   for (u32 v = 0; v < 3; ++v) {
     const u8* data = vertexData.data() + v * vtxSize + offset;
     float pos[3] = {0.f, 0.f, 0.f};
@@ -593,42 +632,28 @@ static void latch_coplanar_plane(GXVtxFmt fmt, std::span<const u8> vertexData, u
       pos[k] = read_vertex_component(data + k * size, attrFmt.type, attrFmt.frac);
     }
     const Vec4<float>* rows[3] = {&matrix.m0, &matrix.m1, &matrix.m2};
-    float view[4];
     for (u32 r = 0; r < 3; ++r) {
       const auto& row = *rows[r];
-      view[r] = row[0] * pos[0] + row[1] * pos[1] + row[2] * pos[2] + row[3];
+      view[v][r] = row[0] * pos[0] + row[1] * pos[1] + row[2] * pos[2] + row[3];
     }
-    view[3] = 1.f;
-    float clip[4];
-    for (u32 r = 0; r < 4; ++r) {
-      const auto& row = proj[r];
-      clip[r] = row[0] * view[0] + row[1] * view[1] + row[2] * view[2] + row[3] * view[3];
-    }
-    if (clip[3] == 0.f) {
-      return;
-    }
-    x[v] = clip[0] / clip[3];
-    y[v] = clip[1] / clip[3];
-    z[v] = clip[2] / clip[3];
+    view[v][3] = 1.f;
   }
 
-  // z = a * x + b * y + c through the three points; a constant depth if they are collinear on
-  // screen.
-  const float dx1 = x[1] - x[0];
-  const float dy1 = y[1] - y[0];
-  const float dz1 = z[1] - z[0];
-  const float dx2 = x[2] - x[0];
-  const float dy2 = y[2] - y[0];
-  const float dz2 = z[2] - z[0];
-  const float det = dx1 * dy2 - dx2 * dy1;
-  float a = 0.f;
-  float b = 0.f;
-  if (std::abs(det) > 1e-12f) {
-    a = (dz1 * dy2 - dz2 * dy1) / det;
-    b = (dx1 * dz2 - dx2 * dz1) / det;
+  const auto proj = uploaded_projection();
+  Vec4<float> plane;
+  if (!coplanar_plane(view, proj, plane)) {
+    return;
   }
-  const float c = z[0] - a * x[0] - b * y[0];
-  g_gxState.coplanarPlane = Vec4{a, b, c, 0.f};
+  g_gxState.coplanarPlane = plane;
+  // The plane as each of the frame's views sees the triangle, drawn as its kind says (views.hpp).
+  const auto& frameViews = views::current();
+  const auto kind = frameViews.count != 0 ? views::draw_kind() : GX_AURORA_VIEW_SCREEN;
+  for (u32 i = 0; i < frameViews.count; ++i) {
+    g_gxState.coplanarViewPlanes[i] = plane;
+    if (kind != GX_AURORA_VIEW_SCREEN) {
+      coplanar_plane(view, views::projection(kind, i, proj), g_gxState.coplanarViewPlanes[i]);
+    }
+  }
   g_gxState.coplanarPlaneValid = true;
   g_gxState.dirty |= DirtyPipeline | DirtyUniform;
 }
@@ -822,6 +847,12 @@ void handle_aurora(ByteReader& reader) noexcept {
       g_gxState.xfRegValid.reset(reg);
     }
     g_gxState.dirty |= DirtyUniform;
+  } else if (subCmd == GX_AURORA_SET_VIEW_KIND) {
+    const auto kind = static_cast<GXAuroraViewKind>(reader.read<u8>());
+    if (kind != g_gxState.viewKind) {
+      g_gxState.viewKind = kind;
+      g_gxState.dirty |= DirtyUniform;
+    }
   } else if (subCmd >= GX_AURORA_LOAD_ARRAYBASE && subCmd <= (GX_AURORA_LOAD_ARRAYBASE | 0x0f)) {
     const u32 attrIdx = subCmd - GX_AURORA_LOAD_ARRAYBASE + GX_VA_POS;
     const u64 arrayAddr = reader.read<u64>();
@@ -1070,6 +1101,7 @@ void handle_aurora(ByteReader& reader) noexcept {
 void clear_draw_cache() noexcept {
   sDrawCache.bindGeneration = 0;
   sDrawCache.uniformRange = {};
+  sDrawCache.viewStride = 0;
   sDrawCache.fogRange = {};
   sDrawCache.hasFogRange = false;
 }

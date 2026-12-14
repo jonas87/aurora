@@ -35,6 +35,7 @@ namespace {
 constexpr Module Log{"aurora::gfx"};
 WGPURenderPipeline g_currentPipeline = nullptr;
 DrawPassState g_drawPassState;
+uint32_t g_currentView = FlatView;
 // The encoder of the last draw command in the pass: another kind of draw sets the pass's state its own way.
 DrawEncoder g_lastDrawEncoder = nullptr;
 
@@ -479,9 +480,12 @@ void encode_array_fills(wgpu::CommandEncoder& cmd, const FramePacket& frame, con
   copy_array_fills(cmd, frame, op);
 }
 
-void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op) {
+void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op, Encoding encoding) {
+  g_currentView = encoding.view;
   copy_staging_to_high_water(cmd, frame, op);
-  copy_array_fills(cmd, frame, op);
+  if (encoding.first) {
+    copy_array_fills(cmd, frame, op);
+  }
   switch (op.type) {
   case FrameOpType::RenderPass:
     if (op.renderPass != nullptr) {
@@ -495,26 +499,29 @@ void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op)
     }
     break;
   case FrameOpType::EncoderTask:
-    if (op.encoderTask != nullptr) {
+    if (op.encoderTask != nullptr && encoding.first) {
       execute_encoder_task(cmd, frame, *op.encoderTask);
     }
     break;
   case FrameOpType::Readback:
-    if (op.readbackTask != nullptr) {
+    if (op.readbackTask != nullptr && encoding.view == FlatView) {
       readback::gpu::encode_job(cmd, frame, op.readbackTask->job);
     }
     break;
   case FrameOpType::Resample:
-    if (op.resampleTask != nullptr) {
+    if (op.resampleTask != nullptr && encoding.view == FlatView) {
       const auto& [source, destination, uniformRange] = *op.resampleTask;
       webgpu::resample(cmd, source, destination, resources().uniformBuffer, uniformRange.offset);
     }
     break;
   }
+  g_currentView = FlatView;
 }
 } // namespace detail
 
 DrawPassState& draw_pass_state() noexcept { return g_drawPassState; }
+
+uint32_t current_view() noexcept { return g_currentView; }
 
 void bind_pipeline(const wgpu::RenderPipeline& pipeline, const wgpu::RenderPassEncoder& pass) {
   if (pipeline.Get() == g_currentPipeline) {

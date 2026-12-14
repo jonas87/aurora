@@ -1,0 +1,126 @@
+#include "views.hpp"
+
+#include <algorithm>
+#include <mutex>
+
+namespace aurora::gx::views {
+namespace {
+std::mutex g_setMutex;
+FrameViews g_set;
+FrameViews g_current;
+// The projection, as uploaded, of the latest draw through the camera (note_scene_projection).
+Mat4x4<float> g_sceneProjection{};
+bool g_sceneProjectionKnown = false;
+
+// The product a * b of two matrices of rows.
+Mat4x4<float> multiply(const Mat4x4<float>& a, const Mat4x4<float>& b) noexcept {
+  Mat4x4<float> out;
+  for (size_t r = 0; r < 4; ++r) {
+    for (size_t c = 0; c < 4; ++c) {
+      out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c];
+    }
+  }
+  return out;
+}
+
+// A view's pose as a 4x4 matrix: the camera's view space to the view's.
+Mat4x4<float> pose_matrix(const AuroraView& view) noexcept {
+  return {
+      Vec4{view.pose[0][0], view.pose[0][1], view.pose[0][2], view.pose[0][3]},
+      Vec4{view.pose[1][0], view.pose[1][1], view.pose[1][2], view.pose[1][3]},
+      Vec4{view.pose[2][0], view.pose[2][1], view.pose[2][2], view.pose[2][3]},
+      Vec4{0.f, 0.f, 0.f, 1.f},
+  };
+}
+
+// A view's projection in its own view space: x and y over its field of view, the depth and w rows given. With w the
+// distance along -z, a point at the left tangent lands at x = -1 and one at the right tangent at x = 1, and likewise
+// down and up for y.
+Mat4x4<float> view_rows(const AuroraView& view, const Vec4<float>& depth, const Vec4<float>& w) noexcept {
+  const float width = view.tangentRight - view.tangentLeft;
+  const float height = view.tangentUp - view.tangentDown;
+  return {
+      Vec4{2.f / width, 0.f, (view.tangentRight + view.tangentLeft) / width, 0.f},
+      Vec4{0.f, 2.f / height, (view.tangentUp + view.tangentDown) / height, 0.f},
+      depth,
+      w,
+  };
+}
+
+bool usable(const AuroraView& view) noexcept {
+  return view.tangentRight > view.tangentLeft && view.tangentUp > view.tangentDown;
+}
+} // namespace
+
+void set(const AuroraViews* views) noexcept {
+  std::lock_guard lock{g_setMutex};
+  g_set = {};
+  if (views == nullptr) {
+    return;
+  }
+  g_set.count = std::min<u32>(views->count, AURORA_MAX_VIEWS);
+  for (u32 i = 0; i < g_set.count; ++i) {
+    g_set.views[i] = views->views[i];
+    if (!usable(g_set.views[i])) {
+      g_set.count = 0;
+    }
+  }
+  g_set.planeDistance = views->planeDistance;
+  g_set.tag = views->tag;
+}
+
+void begin_frame() noexcept {
+  std::lock_guard lock{g_setMutex};
+  g_current = g_set;
+}
+
+const FrameViews& current() noexcept { return g_current; }
+
+GXAuroraViewKind draw_kind() noexcept {
+  switch (g_gxState.viewKind) {
+  case GX_AURORA_VIEW_BY_PROJECTION:
+  case GX_AURORA_VIEW_SCENE:
+    return g_gxState.projType == GX_PERSPECTIVE ? GX_AURORA_VIEW_SCENE : GX_AURORA_VIEW_SCREEN;
+  case GX_AURORA_VIEW_PLANE:
+    return g_sceneProjectionKnown && g_current.planeDistance > 0.f ? GX_AURORA_VIEW_PLANE : GX_AURORA_VIEW_SCREEN;
+  default:
+    return GX_AURORA_VIEW_SCREEN;
+  }
+}
+
+void note_scene_projection(const Mat4x4<float>& uploaded) noexcept {
+  if (uploaded[0][0] != 0.f && uploaded[1][1] != 0.f) {
+    g_sceneProjection = uploaded;
+    g_sceneProjectionKnown = true;
+  }
+}
+
+Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& uploaded) noexcept {
+  const auto& frameView = g_current.views[view];
+  const auto pose = pose_matrix(frameView);
+  if (kind == GX_AURORA_VIEW_SCENE) {
+    // The view's x and y, the draw's own depth and w (the distance along -z), from the view's pose.
+    return multiply(view_rows(frameView, uploaded[2], uploaded[3]), pose);
+  }
+
+  // The draw's picture on the plane at distance D before the camera, where the scene projection S sees it: a point at
+  // normalised x and y lies at x = D * (x + S[0][2]) / S[0][0], y = D * (y + S[1][2]) / S[1][1], z = -D, which is
+  // linear in the draw's clip coordinates (x, y, z, w) as the matrix plane.
+  const auto& scene = g_sceneProjection;
+  const float distance = g_current.planeDistance;
+  const Mat4x4<float> plane{
+      Vec4{distance / scene[0][0], 0.f, 0.f, distance * scene[0][2] / scene[0][0]},
+      Vec4{0.f, distance / scene[1][1], 0.f, distance * scene[1][2] / scene[1][1]},
+      Vec4{0.f, 0.f, 0.f, -distance},
+      Vec4{0.f, 0.f, 0.f, 1.f},
+  };
+  const auto toView = multiply(multiply(view_rows(frameView, {}, Vec4{0.f, 0.f, -1.f, 0.f}), pose), plane);
+  auto out = multiply(toView, uploaded);
+  // The draw keeps its own depth: its w on the plane is D times its own as seen from the camera, so its depth row
+  // times D gives each point the depth the draw gave it, as the views see it from the camera's position, and nearly
+  // so from beside it.
+  out[2] = uploaded[2] * Vec4{distance, distance, distance, distance};
+  return out;
+}
+
+} // namespace aurora::gx::views

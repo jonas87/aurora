@@ -129,6 +129,7 @@ if (AURORA_ENABLE_GX)
     ../lib/gx/command_processor.cpp
     ../lib/gx/readback.cpp
     ../lib/gx/regs.cpp
+    ../lib/gx/views.cpp
     ../lib/gfx/readback/readback.cpp
     ../lib/thread.cpp
     # Display list reader/optimizer
@@ -136,6 +137,7 @@ if (AURORA_ENABLE_GX)
     ../lib/gx/dl.cpp
     gx_dl_test.cpp
     gx_readback_test.cpp
+    gx_views_test.cpp
   )
 
   target_include_directories(gx_fifo_tests PRIVATE

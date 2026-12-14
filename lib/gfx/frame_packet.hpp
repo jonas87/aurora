@@ -251,6 +251,11 @@ struct FramePacket {
   std::vector<AfterSubmitCallback> afterSubmitCallbacks;
   uint64_t frameId = 0;
   uint32_t frameIndex = 0;
+  // The frame's views (lib/gx/views.hpp) and their tag: a frame with views is encoded at its end, once for each view
+  // and then flat. Each view's picture is taken from the primary present's source before its resampling.
+  uint32_t viewCount = 0;
+  uint64_t viewTag = 0;
+  webgpu::TextureWithSampler viewSource;
   size_t stagingBuffer = 0;
   StagingHighWater copied;
   AuroraStats stats{};

@@ -1,5 +1,6 @@
 #pragma once
 #include <dolphin/gx.h>
+#include <dolphin/gx/GXAurora.h>
 #include <aurora/math.hpp>
 
 #include "../internal.hpp"
@@ -350,6 +351,10 @@ struct GXState {
   bool coplanar = false;
   bool coplanarPlaneValid = false;
   Vec4<float> coplanarPlane{};
+  // The plane as each of the frame's views sees it (views.hpp), latched with it.
+  std::array<Vec4<float>, AURORA_MAX_VIEWS> coplanarViewPlanes{};
+  // How the draws are drawn in a frame's views (GXSetViewKind).
+  GXAuroraViewKind viewKind = GX_AURORA_VIEW_BY_PROJECTION;
   // The tangent and binormal of the last vertex sent with GX_NRM_NBT or GX_NRM_NBT3 normals. The
   // transform unit keeps them, and a vertex without them reads the kept ones.
   Vec4<float> latchedTangent{};

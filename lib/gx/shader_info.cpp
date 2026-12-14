@@ -1,9 +1,12 @@
 #include "shader_info.hpp"
 
 #include "../gfx/recording.hpp"
+#include "views.hpp"
 
 #include <atomic>
 #include <cmath>
+#include <cstring>
+#include <vector>
 
 #include <tracy/Tracy.hpp>
 
@@ -539,7 +542,7 @@ void validate_shader_config(const ShaderConfig& config, const ShaderInfo& info, 
 // co-planar primitive covering a pixel has the same depth there; evaluating this plane at the
 // fragment's position gives them the same bits, where the rasterised depth of each primitive
 // rounds on its own vertices.
-static Vec4<float> coplanar_window_plane() noexcept {
+static Vec4<float> coplanar_window_plane(const Vec4<float>& plane) noexcept {
   const auto& vp = g_gxState.renderViewport;
   const double width = std::max(static_cast<double>(vp.width), 1.0);
   const double height = std::max(static_cast<double>(vp.height), 1.0);
@@ -548,9 +551,9 @@ static Vec4<float> coplanar_window_plane() noexcept {
   const double minDepth = outside ? 0.0 : UseReversedZ ? 1.0 - vp.zfar : vp.znear;
   const double maxDepth = outside ? 1.0 : UseReversedZ ? 1.0 - vp.znear : vp.zfar;
   const double range = maxDepth - minDepth;
-  const double a = g_gxState.coplanarPlane[0];
-  const double b = g_gxState.coplanarPlane[1];
-  const double c = g_gxState.coplanarPlane[2];
+  const double a = plane[0];
+  const double b = plane[1];
+  const double c = plane[2];
   // x_ndc = 2 * (x - left) / width - 1 and y_ndc = 1 - 2 * (y - top) / height.
   const double dx = range * a * 2.0 / width;
   const double dy = -range * b * 2.0 / height;
@@ -558,16 +561,27 @@ static Vec4<float> coplanar_window_plane() noexcept {
   return Vec4{static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(base), 0.f};
 }
 
-static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+// Where a uniform block holds what a view's copy replaces, from the block's start.
+struct UniformLayout {
+  static constexpr size_t None = SIZE_MAX;
+  // The co-planar plane and its window plane, None without.
+  size_t coplanar = None;
+  size_t projection = 0;
+};
+
+static UniformLayout fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
   buf.reserve_extra(info.uniformSize);
+  const size_t start = buf.size();
+  UniformLayout layout;
 
   buf.append<f32>(g_gxState.renderViewport.width);
   buf.append<f32>(g_gxState.renderViewport.height);
   buf.append<f32>(g_gxState.logicalViewport.width);
   buf.append<f32>(g_gxState.logicalViewport.height);
   if (info.coplanar) {
+    layout.coplanar = buf.size() - start;
     buf.append(g_gxState.coplanarPlane);
-    buf.append(coplanar_window_plane());
+    buf.append(coplanar_window_plane(g_gxState.coplanarPlane));
   }
   if (info.depthRange) {
     const auto& vp = g_gxState.renderViewport;
@@ -590,6 +604,7 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
       buf.append<u32>(line_texcoord_mask());
     }
   }
+  layout.projection = buf.size() - start;
   buf.append(uploaded_projection());
 
   // Matrix memory's rows 60 to 62: the identity GXInit loads there (see the shader's postex_mtx).
@@ -713,17 +728,62 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
     }
     buf.append(texture_size_bias(get_texture(static_cast<GXTexMapID>(i))));
   }
+  return layout;
 }
 
-gfx::Range build_uniform(const ShaderInfo& info) noexcept {
+// In a frame with views (views.hpp), a draw through the camera or on the plane gets a copy of its uniform block for
+// each view, each at the next aligned offset after the one before, with the view's projection and, for a co-planar
+// draw, the plane as the view sees it. Returns the distance from one block to the next, 0 without copies.
+static u32 build_view_uniforms(ByteBuffer& target, gfx::Range range, const UniformLayout& layout) noexcept {
+  const auto& frameViews = views::current();
+  if (frameViews.count == 0) {
+    return 0;
+  }
+  const auto kind = views::draw_kind();
+  const auto uploaded = uploaded_projection();
+  if (kind == GX_AURORA_VIEW_SCENE) {
+    views::note_scene_projection(uploaded);
+  }
+  if (kind == GX_AURORA_VIEW_SCREEN) {
+    return 0;
+  }
+  // The flat block, kept aside while the copies are appended to the same buffer.
+  static std::vector<u8> block;
+  block.assign(target.data() + range.offset, target.data() + range.offset + range.size);
+  u32 stride = 0;
+  for (u32 view = 0; view < frameViews.count; ++view) {
+    size_t begin = 0;
+    if (gfx::begin_uniform(begin) == nullptr) {
+      return 0;
+    }
+    target.append(block.data(), block.size());
+    if (view == 0) {
+      stride = static_cast<u32>(begin - range.offset);
+    }
+    const auto projection = views::projection(kind, view, uploaded);
+    std::memcpy(target.data() + begin + layout.projection, &projection, sizeof(projection));
+    if (layout.coplanar != UniformLayout::None) {
+      const auto& plane = g_gxState.coplanarViewPlanes[view];
+      const auto window = coplanar_window_plane(plane);
+      std::memcpy(target.data() + begin + layout.coplanar, &plane, sizeof(plane));
+      std::memcpy(target.data() + begin + layout.coplanar + sizeof(plane), &window, sizeof(window));
+    }
+  }
+  return stride;
+}
+
+gfx::Range build_uniform(const ShaderInfo& info, u32& viewStride) noexcept {
   ZoneScoped;
   // Written straight into the frame's uniform buffer.
+  viewStride = 0;
   size_t begin = 0;
   ByteBuffer* target = gfx::begin_uniform(begin);
   if (target == nullptr) {
     return {};
   }
-  fill_uniform(*target, info);
-  return gfx::end_uniform(begin, *target);
+  const auto layout = fill_uniform(*target, info);
+  const auto range = gfx::end_uniform(begin, *target);
+  viewStride = build_view_uniforms(*target, range, layout);
+  return range;
 }
 } // namespace aurora::gx

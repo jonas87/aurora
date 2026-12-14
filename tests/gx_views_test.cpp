@@ -1,0 +1,175 @@
+#include "gx_test_common.hpp"
+
+#include "gx/views.hpp"
+
+#include <dolphin/gx/GXAurora.h>
+
+namespace views = aurora::gx::views;
+using aurora::Mat4x4;
+using aurora::Vec4;
+
+namespace {
+
+// A perspective projection as uploaded (uploaded_projection): x and y over the tangents given, w the distance along
+// -z, and a depth row that is kept through the views.
+Mat4x4<float> perspective(float left, float right, float down, float up) {
+  return {
+      Vec4{2.f / (right - left), 0.f, (right + left) / (right - left), 0.f},
+      Vec4{0.f, 2.f / (up - down), (up + down) / (up - down), 0.f},
+      Vec4{0.f, 0.f, 0.25f, 0.5f},
+      Vec4{0.f, 0.f, -1.f, 0.f},
+  };
+}
+
+// An orthographic projection as uploaded, over [-1, 1] in x and y.
+Mat4x4<float> orthographic() {
+  return {
+      Vec4{1.f, 0.f, 0.f, 0.f},
+      Vec4{0.f, 1.f, 0.f, 0.f},
+      Vec4{0.f, 0.f, 0.5f, 0.25f},
+      Vec4{0.f, 0.f, 0.f, 1.f},
+  };
+}
+
+AuroraView view(float left, float right, float down, float up, float x = 0.f) {
+  AuroraView out{};
+  out.tangentLeft = left;
+  out.tangentRight = right;
+  out.tangentDown = down;
+  out.tangentUp = up;
+  out.pose[0][0] = 1.f;
+  out.pose[1][1] = 1.f;
+  out.pose[2][2] = 1.f;
+  out.pose[0][3] = x;
+  return out;
+}
+
+void begin_views(std::initializer_list<AuroraView> list, float planeDistance = 0.f) {
+  AuroraViews views{};
+  for (const auto& entry : list) {
+    views.views[views.count++] = entry;
+  }
+  views.planeDistance = planeDistance;
+  views.tag = 7;
+  AuroraSetViews(&views);
+  views::begin_frame();
+}
+
+Vec4<float> transform(const Mat4x4<float>& m, const Vec4<float>& p) {
+  Vec4<float> out;
+  for (size_t r = 0; r < 4; ++r) {
+    out[r] = m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3] * p[3];
+  }
+  return out;
+}
+
+class GXViewsTest : public GXFifoTest {
+protected:
+  void TearDown() override {
+    AuroraSetViews(nullptr);
+    views::begin_frame();
+    GXFifoTest::TearDown();
+  }
+};
+
+} // namespace
+
+TEST_F(GXViewsTest, ViewsTakeEffectWhenTheFrameBegins) {
+  begin_views({view(-1.f, 1.f, -1.f, 1.f)});
+  AuroraViews two{};
+  two.count = 2;
+  two.views[0] = view(-1.f, 1.f, -1.f, 1.f);
+  two.views[1] = view(-1.f, 1.f, -1.f, 1.f);
+  AuroraSetViews(&two);
+  EXPECT_EQ(views::current().count, 1u);
+  EXPECT_EQ(views::current().tag, 7u);
+  views::begin_frame();
+  EXPECT_EQ(views::current().count, 2u);
+  EXPECT_EQ(views::current().tag, 0u);
+}
+
+TEST_F(GXViewsTest, ViewsWithoutAFieldOfViewAreDropped) {
+  begin_views({view(-1.f, 1.f, -1.f, 1.f), view(1.f, -1.f, -1.f, 1.f)});
+  EXPECT_EQ(views::current().count, 0u);
+}
+
+TEST_F(GXViewsTest, KindFollowsTheProjectionByDefault) {
+  gxState().projType = GX_PERSPECTIVE;
+  EXPECT_EQ(views::draw_kind(), GX_AURORA_VIEW_SCENE);
+  gxState().projType = GX_ORTHOGRAPHIC;
+  EXPECT_EQ(views::draw_kind(), GX_AURORA_VIEW_SCREEN);
+  gxState().viewKind = GX_AURORA_VIEW_SCENE;
+  EXPECT_EQ(views::draw_kind(), GX_AURORA_VIEW_SCREEN);
+  gxState().viewKind = GX_AURORA_VIEW_SCREEN;
+  gxState().projType = GX_PERSPECTIVE;
+  EXPECT_EQ(views::draw_kind(), GX_AURORA_VIEW_SCREEN);
+}
+
+TEST_F(GXViewsTest, PlaneDrawsNeedAPlaneDistance) {
+  views::note_scene_projection(perspective(-1.f, 1.f, -0.5f, 0.5f));
+  gxState().viewKind = GX_AURORA_VIEW_PLANE;
+  begin_views({view(-1.f, 1.f, -1.f, 1.f)});
+  EXPECT_EQ(views::draw_kind(), GX_AURORA_VIEW_SCREEN);
+  begin_views({view(-1.f, 1.f, -1.f, 1.f)}, 10.f);
+  EXPECT_EQ(views::draw_kind(), GX_AURORA_VIEW_PLANE);
+}
+
+TEST_F(GXViewsTest, ViewKindRoundTripsThroughTheFifo) {
+  GXSetViewKind(GX_AURORA_VIEW_PLANE);
+  auto bytes = capture_fifo();
+  reset_gx_state();
+  decode_fifo(bytes);
+  EXPECT_EQ(gxState().viewKind, GX_AURORA_VIEW_PLANE);
+}
+
+TEST_F(GXViewsTest, SceneViewSpansItsTangentsAndKeepsTheDepth) {
+  begin_views({view(-1.2f, 0.8f, -0.6f, 0.9f)});
+  const auto uploaded = perspective(-1.f, 1.f, -0.5f, 0.5f);
+  const auto proj = views::projection(GX_AURORA_VIEW_SCENE, 0, uploaded);
+
+  const float distance = 4.f;
+  const auto topRight = transform(proj, Vec4{0.8f * distance, 0.9f * distance, -distance, 1.f});
+  EXPECT_NEAR(topRight[0] / topRight[3], 1.f, 1e-5f);
+  EXPECT_NEAR(topRight[1] / topRight[3], 1.f, 1e-5f);
+  const auto bottomLeft = transform(proj, Vec4{-1.2f * distance, -0.6f * distance, -distance, 1.f});
+  EXPECT_NEAR(bottomLeft[0] / bottomLeft[3], -1.f, 1e-5f);
+  EXPECT_NEAR(bottomLeft[1] / bottomLeft[3], -1.f, 1e-5f);
+
+  const auto flat = transform(uploaded, Vec4{0.3f, 0.2f, -distance, 1.f});
+  const auto seen = transform(proj, Vec4{0.3f, 0.2f, -distance, 1.f});
+  EXPECT_NEAR(seen[2] / seen[3], flat[2] / flat[3], 1e-6f);
+}
+
+TEST_F(GXViewsTest, SceneViewSeesFromItsPose) {
+  // The view sits half a unit right of the camera: its pose moves the camera's space half a unit left.
+  begin_views({view(-1.f, 1.f, -1.f, 1.f, -0.5f)});
+  const auto proj = views::projection(GX_AURORA_VIEW_SCENE, 0, perspective(-1.f, 1.f, -1.f, 1.f));
+  const auto ahead = transform(proj, Vec4{0.5f, 0.f, -2.f, 1.f});
+  EXPECT_NEAR(ahead[0] / ahead[3], 0.f, 1e-6f);
+  EXPECT_NEAR(ahead[1] / ahead[3], 0.f, 1e-6f);
+}
+
+TEST_F(GXViewsTest, PlaneViewWithTheCamerasFieldKeepsThePicture) {
+  const auto scene = perspective(-1.f, 1.f, -0.5f, 0.5f);
+  views::note_scene_projection(scene);
+  begin_views({view(-1.f, 1.f, -0.5f, 0.5f)}, 10.f);
+  const auto uploaded = orthographic();
+  const auto proj = views::projection(GX_AURORA_VIEW_PLANE, 0, uploaded);
+  for (const auto& point : {Vec4{0.f, 0.f, -0.5f, 1.f}, Vec4{0.7f, -0.4f, -0.2f, 1.f}, Vec4{-1.f, 1.f, -0.9f, 1.f}}) {
+    const auto flat = transform(uploaded, point);
+    const auto seen = transform(proj, point);
+    EXPECT_NEAR(seen[0] / seen[3], flat[0] / flat[3], 1e-5f);
+    EXPECT_NEAR(seen[1] / seen[3], flat[1] / flat[3], 1e-5f);
+    EXPECT_NEAR(seen[2] / seen[3], flat[2] / flat[3], 1e-5f);
+  }
+}
+
+TEST_F(GXViewsTest, PlaneViewShowsThePictureAtThePlaneDistance) {
+  views::note_scene_projection(perspective(-1.f, 1.f, -1.f, 1.f));
+  // The view sits one unit right of the camera; the picture's centre lies ten units ahead of the camera.
+  begin_views({view(-1.f, 1.f, -1.f, 1.f, -1.f)}, 10.f);
+  const auto proj = views::projection(GX_AURORA_VIEW_PLANE, 0, orthographic());
+  const auto centre = transform(proj, Vec4{0.f, 0.f, -0.5f, 1.f});
+  EXPECT_NEAR(centre[0] / centre[3], -0.1f, 1e-5f);
+  EXPECT_NEAR(centre[1] / centre[3], 0.f, 1e-6f);
+}

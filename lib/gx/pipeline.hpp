@@ -10,6 +10,9 @@ struct DrawData {
   gfx::Range vertRange;
   gfx::Range idxRange;
   gfx::Range uniformRange;
+  // The distance from the uniform block to its copy for each of the frame's views (views.hpp), 0 when the draw is
+  // the same in every view.
+  uint32_t viewStride;
   DrawImmediateData immediateData;
   uint32_t vtxCount;
   uint32_t indexCount;

@@ -66,11 +66,15 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
   // Only what differs from the draw before is set: the pass keeps the rest (draw_pass_state).
   auto& bound = gfx::draw_pass_state();
   pass.SetImmediates(0, &data.immediateData, sizeof(data.immediateData));
-  if (!bound.hasUniformOffset || bound.uniformOffset != data.uniformRange.offset) {
-    const std::array offsets{data.uniformRange.offset};
+  // In a view of the frame, the block's copy for the view.
+  const uint32_t view = gfx::current_view();
+  const uint32_t uniformOffset =
+      data.uniformRange.offset + (view != gfx::FlatView && data.viewStride != 0 ? (view + 1) * data.viewStride : 0);
+  if (!bound.hasUniformOffset || bound.uniformOffset != uniformOffset) {
+    const std::array offsets{uniformOffset};
     pass.SetBindGroup(1, resources.uniformBindGroup, offsets.size(), offsets.data());
     bound.hasUniformOffset = true;
-    bound.uniformOffset = data.uniformRange.offset;
+    bound.uniformOffset = uniformOffset;
   }
   if (data.bindGroups.textureBindGroup &&
       (!bound.hasTextureBindGroup || bound.textureBindGroup != data.bindGroups.textureBindGroup)) {

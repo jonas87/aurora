@@ -3,6 +3,9 @@
 #include <webgpu/webgpu_cpp.h>
 #include <aurora/aurora.h>
 
+#include <array>
+#include <cstdint>
+
 struct SDL_Window;
 
 namespace aurora::webgpu {
@@ -26,19 +29,29 @@ bool vsync_enabled() noexcept;
 wgpu::Device device() noexcept;
 wgpu::Queue queue() noexcept;
 
+/// The most views a frame is drawn in (AURORA_MAX_VIEWS).
+inline constexpr uint32_t MaxViews = 2;
+
 /// A frame's output: the texture its primary present shows (the external frame buffer as the window gets it), with
-/// its size and format.
+/// its size and format. A frame begun with views (AuroraSetViews) also gives the frame as each view sees it, at the
+/// external frame buffer's size and in its format, and the views' tag; a frame drawn flat only gives none.
 struct FrameOutput {
   wgpu::Texture texture;
   wgpu::Extent3D size;
   wgpu::TextureFormat format;
+  uint32_t viewCount = 0;
+  std::array<wgpu::Texture, MaxViews> viewTextures;
+  wgpu::Extent3D viewSize;
+  wgpu::TextureFormat viewFormat = wgpu::TextureFormat::Undefined;
+  uint64_t viewTag = 0;
 };
 
 using FrameOutputCallback = void (*)(const FrameOutput& output, void* user);
 
 /// Calls callback on the render worker for each frame that presents, once the frame's work is submitted to the queue
-/// and before the present, so that the program can copy the frame elsewhere (an OpenXR swapchain). The texture stays
-/// unchanged until the callback returns. Null removes the callback.
+/// and before the present, so that the program can copy the frame elsewhere (an OpenXR swapchain). The textures stay
+/// unchanged until the callback returns; work the program submits to the queue in it reads them as they are. Null
+/// removes the callback.
 void set_frame_output_callback(FrameOutputCallback callback, void* user) noexcept;
 
 } // namespace aurora::webgpu

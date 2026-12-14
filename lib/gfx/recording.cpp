@@ -566,7 +566,8 @@ void restore_efb() {
 }
 
 void enqueue_op(FramePacket& frame, uint32_t opIndex) {
-  if (opIndex >= frame.ops.size() || g_recorder.suppressRenderWorker) {
+  // A frame with views is encoded at its end (frame.cpp).
+  if (opIndex >= frame.ops.size() || g_recorder.suppressRenderWorker || frame.viewCount != 0) {
     return;
   }
   auto op = frame.ops[opIndex];
@@ -803,7 +804,11 @@ void record_xfb_present(imgui::DrawData drawData, wgpu::BindGroup rmlBindGroup, 
   // With the aspect ratio locked, the frame buffer shows within the locked part of the window, as a console's
   // within its screen: one shorter than the screen (a letterbox, overscan margins) keeps the screen's width.
   const bool resample = !rmlBindGroup || rmlOverlay;
-  auto request = record_present(efb.xfb, xfb_present_source(), resample, efb::aspect_lock());
+  auto source = xfb_present_source();
+  if (frame.viewCount != 0) {
+    frame.viewSource = source;
+  }
+  auto request = record_present(efb.xfb, std::move(source), resample, efb::aspect_lock());
   request.primary = true;
   request.presentAt = present::take_next_present_time();
   request.imguiDrawData = std::move(drawData);

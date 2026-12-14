@@ -138,6 +138,9 @@ extern "C" {
 /** Sets whether subsequent draws wait for pipeline compilation. Followed by a u8 boolean. */
 #define GX_AURORA_SET_DRAWS_BLOCKING 0x0042
 
+/** Sets the view kind of the draws that follow (GXSetViewKind). Followed by a u8 GXAuroraViewKind. */
+#define GX_AURORA_SET_VIEW_KIND 0x0043
+
 /**
  * Asynchronous readback of EFB points.
  *
@@ -255,6 +258,62 @@ void GX2SetPolygonOffset(f32 mFrontOffset, f32 mFrontScale, f32 mBackOffset, f32
  * Load an arbitrary 4x4 projection matrix, avoiding the 6-parameter hardware encoding.
  */
 void GXSetProjectionFull(const void* mtx);
+
+/*
+ * Views (stereo rendering, as for a VR headset)
+ *
+ * A frame begun with views (AuroraSetViews) is drawn once in each view and then flat, as the game drew it; the flat
+ * frame is presented, and each view's picture is handed to the frame output callback (aurora::webgpu). The game draws
+ * the frame once, with its own camera: each draw is drawn in the views as its view kind says. Readbacks read the flat
+ * frame; a program's encoder tasks (aurora/gfx.hpp) run once, in the first view's encoding.
+ */
+
+#define AURORA_MAX_VIEWS 2
+
+typedef enum _GXAuroraViewKind {
+  /* As the draw's projection says: through the camera with a perspective projection, on the screen with an
+     orthographic one. The default. */
+  GX_AURORA_VIEW_BY_PROJECTION = 0,
+  /* On the screen: the same in every view. */
+  GX_AURORA_VIEW_SCREEN = 1,
+  /* Through the camera: from each view's pose with its field of view; the projection's depth is kept. A draw with an
+     orthographic projection is drawn on the screen. */
+  GX_AURORA_VIEW_SCENE = 2,
+  /* On a plane before the camera: the picture the draw makes on the screen, shown where the latest scene projection
+     sees it at the views' plane distance, keeping its own depth. Drawn on the screen before any scene projection. */
+  GX_AURORA_VIEW_PLANE = 3,
+} GXAuroraViewKind;
+
+/**
+ * Sets how the draws that follow are drawn in a frame's views; the state is kept from frame to frame.
+ */
+void GXSetViewKind(GXAuroraViewKind kind);
+
+typedef struct {
+  /* The view's field of view: the tangents of its half-angles, left and down negative. */
+  f32 tangentLeft;
+  f32 tangentRight;
+  f32 tangentDown;
+  f32 tangentUp;
+  /* The view's pose: the rigid transform from the camera's view space (GX's: x right, y up, looking along -z) to the
+     view's, as a 3x4 matrix of rows. */
+  f32 pose[3][4];
+} AuroraView;
+
+typedef struct {
+  /* The views, at most AURORA_MAX_VIEWS. */
+  u32 count;
+  AuroraView views[AURORA_MAX_VIEWS];
+  /* The plane's distance before the camera for GX_AURORA_VIEW_PLANE, in the camera's units. */
+  f32 planeDistance;
+  /* The program's own, handed back with the pictures of the frames drawn in these views. */
+  u64 tag;
+} AuroraViews;
+
+/**
+ * Sets the views of the frames begun from now on; none (null, or a count of 0) draws them flat only.
+ */
+void AuroraSetViews(const AuroraViews* views);
 
 /**
  * Create an offscreen framebuffer and switch rendering to it.

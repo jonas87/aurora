@@ -1,5 +1,6 @@
 #include "frame.hpp"
 
+#include "encoding.hpp"
 #include "pipeline_cache.hpp"
 #include "readback/readback.hpp"
 #include "recording.hpp"
@@ -10,6 +11,7 @@
 #include "tex_reinterpret_conv.hpp"
 #include "texture_replacement.hpp"
 #include "../gx/gx.hpp"
+#include "../gx/views.hpp"
 #ifdef AURORA_ENABLE_RMLUI
 #include "../rmlui/pipeline.hpp"
 #endif
@@ -39,17 +41,67 @@ std::mutex g_frameOutputMutex;
 webgpu::FrameOutputCallback g_frameOutputCallback = nullptr;
 void* g_frameOutputUser = nullptr;
 
-void output_frame(const present::Request& request) {
+static_assert(webgpu::MaxViews == AURORA_MAX_VIEWS);
+// The latest frame as each of its views sees it (render worker).
+std::array<wgpu::Texture, webgpu::MaxViews> g_viewTextures;
+
+void output_frame(const detail::FramePacket& packet, const present::Request& request) {
   std::lock_guard lock{g_frameOutputMutex};
   if (g_frameOutputCallback == nullptr || !request.primary || !request.source.texture) {
     return;
   }
-  const webgpu::FrameOutput output{
+  webgpu::FrameOutput output{
       .texture = request.source.texture,
       .size = request.source.size,
       .format = request.source.format,
   };
+  if (packet.viewCount != 0 && packet.viewSource.texture) {
+    output.viewCount = packet.viewCount;
+    for (uint32_t view = 0; view < packet.viewCount; ++view) {
+      output.viewTextures[view] = g_viewTextures[view];
+    }
+    output.viewSize = packet.viewSource.size;
+    output.viewFormat = packet.viewSource.format;
+    output.viewTag = packet.viewTag;
+  }
   g_frameOutputCallback(output, g_frameOutputUser);
+}
+
+// The texture a view's picture is copied into, made anew when the frame's size or format changes.
+const wgpu::Texture& view_texture(uint32_t view, const webgpu::TextureWithSampler& source) {
+  auto& texture = g_viewTextures[view];
+  if (!texture || texture.GetWidth() != source.size.width || texture.GetHeight() != source.size.height ||
+      texture.GetFormat() != source.format) {
+    const wgpu::TextureDescriptor descriptor{
+        .label = "View picture",
+        .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst,
+        .size = {source.size.width, source.size.height, 1},
+        .format = source.format,
+    };
+    texture = webgpu::g_device.CreateTexture(&descriptor);
+  }
+  return texture;
+}
+
+// A frame with views, at its end: its ops encoded for each view, the view's picture copied out after them, then for
+// the flat frame, which leaves every target as the flat frame leaves it for the present, the readbacks and the frames
+// after.
+void encode_views(wgpu::CommandEncoder& encoder, detail::FramePacket& packet) {
+  for (uint32_t view = 0; view < packet.viewCount; ++view) {
+    for (const auto& op : packet.ops) {
+      detail::encode_op(encoder, packet, op, {.view = view, .first = view == 0});
+    }
+    const auto& source = packet.viewSource;
+    if (source.texture) {
+      const wgpu::TexelCopyTextureInfo from{.texture = source.texture};
+      const wgpu::TexelCopyTextureInfo to{.texture = view_texture(view, source)};
+      const wgpu::Extent3D size{source.size.width, source.size.height, 1};
+      encoder.CopyTextureToTexture(&from, &to, &size);
+    }
+  }
+  for (const auto& op : packet.ops) {
+    detail::encode_op(encoder, packet, op, {.view = FlatView, .first = false});
+  }
 }
 } // namespace
 using namespace detail;
@@ -678,6 +730,8 @@ bool begin_frame() {
   frame.frameId = g_nextFrameId++;
   frame.frameIndex = g_frameIndex;
   frame.stagingBuffer = *stagingSlot;
+  frame.viewCount = gx::views::current().count;
+  frame.viewTag = gx::views::current().tag;
   prepare_recording();
   frame.efb = efb::prepare_frame();
   size_t bufferOffset = 0;
@@ -728,6 +782,9 @@ void end_frame(EndFrameCallback callback) {
     auto& packet = g_framePackets[frameSlot];
     g_stagingBuffers[stagingSlot].Unmap();
     g_mappingStates[stagingSlot].store(BufferMapState::Unmapped, std::memory_order_release);
+    if (packet.viewCount != 0) {
+      encode_views(packet.encoder, packet);
+    }
     auto encoder = std::move(packet.encoder);
     const auto stats = packet.stats;
     auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
@@ -742,7 +799,7 @@ void end_frame(EndFrameCallback callback) {
       callback(encoder, std::move(afterSubmitCallbacks));
     }
     for (const auto& request : packet.presents) {
-      output_frame(request);
+      output_frame(packet, request);
       present::submit(request);
     }
     webgpu::gpu_prof::frame_end();
