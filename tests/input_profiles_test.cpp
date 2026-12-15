@@ -409,6 +409,51 @@ TEST_F(InputProfilesTest, IdenticalControllersKeepTheExplicitLiveAssignment) {
   EXPECT_EQ(pad::port_preference(0).state, pad::PortAssignment::None);
 }
 
+TEST_F(InputProfilesTest, SyntheticControllersHaveTheirOwnProfilesAndPlayBesideAPortsController) {
+  const auto& c = pad::controls();
+  const auto gamepad = controller();
+  const auto synthetic = input::create_source(input::InputSource::Kind::Controller, "Test Synthetic");
+  pad::set_port_auto(0);
+  EXPECT_EQ(pad::port_controller(0), gamepad);
+  EXPECT_FALSE(pad::set_port_controller(1, synthetic.id));
+  EXPECT_EQ(pad::port_controller(1), 0u);
+
+  const auto identity = pad::controller_identity(synthetic.id);
+  ASSERT_TRUE(identity);
+  EXPECT_EQ(identity->name, "Test Synthetic");
+  EXPECT_NE(identity->guid, pad::controller_identity(gamepad)->guid);
+  const auto target = pad::ProfileTarget::controller(synthetic.id);
+  ASSERT_TRUE(pad::set_binding(target, c.z, {button(SDL_GAMEPAD_BUTTON_NORTH)}));
+  ASSERT_NE(pad::controller_binding_set(synthetic.id), nullptr);
+  EXPECT_TRUE(pad::controller_binding_set(synthetic.id)->references(synthetic.id));
+  EXPECT_FALSE(pad::binding_set(0)->references(synthetic.id));
+
+  ASSERT_TRUE(pad::attach_controller(0, synthetic.id));
+  EXPECT_TRUE(pad::binding_set(0)->references(synthetic.id));
+  EXPECT_TRUE(pad::binding_set(0)->references(gamepad));
+  press(gamepad, SDL_GAMEPAD_BUTTON_EAST);
+  input::inject({.source = synthetic, .payload = input::InputEvent::ButtonChanged{SDL_GAMEPAD_BUTTON_NORTH, true}});
+  std::array<PADStatus, 4> status;
+  PADRead(status.data());
+  EXPECT_NE(status[0].button & PAD_BUTTON_B, 0);
+  EXPECT_NE(status[0].button & PAD_TRIGGER_Z, 0);
+  EXPECT_TRUE(input::raw_button_pressed(synthetic.id, SDL_GAMEPAD_BUTTON_NORTH));
+
+  ASSERT_TRUE(pad::attach_controller(1, synthetic.id));
+  EXPECT_FALSE(pad::binding_set(0)->references(synthetic.id));
+  EXPECT_TRUE(pad::binding_set(1)->references(synthetic.id));
+  pad::detach_controller(synthetic.id);
+  EXPECT_FALSE(pad::binding_set(1)->references(synthetic.id));
+  EXPECT_FALSE(pad::attach_controller(0, gamepad));
+
+  input::destroy_source(synthetic.id);
+  const auto again = input::create_source(input::InputSource::Kind::Controller, "Test Synthetic");
+  const auto kept = pad::bindings_for_control(pad::ProfileTarget::controller(again.id), c.z);
+  ASSERT_EQ(kept.size(), 1u);
+  EXPECT_EQ(kept[0].input.control.get_if<PhysicalInput::GamepadButton>()->button, SDL_GAMEPAD_BUTTON_NORTH);
+  input::destroy_source(again.id);
+}
+
 TEST_F(InputProfilesTest, RebindMaterializesInheritedDefaultsAndKeepsProfileSettingsIndependent) {
   const auto& c = pad::controls();
   auto up = key(SDL_SCANCODE_W);

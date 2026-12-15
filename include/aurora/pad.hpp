@@ -45,7 +45,7 @@ struct Controls {
 [[nodiscard]] binding::ControlId control_for_button(PADButton button);
 [[nodiscard]] binding::ControlId control_for_ext_button(PADExtButton button);
 
-// Resolved controller, keyboard and mouse bindings for a port, and action bindings.
+// Resolved controller, attached controllers', keyboard and mouse bindings for a port, and action bindings.
 // A new set is published when any of those change, so compare pointers to notice.
 [[nodiscard]] std::shared_ptr<const binding::BindingSet> binding_set(uint32_t port);
 
@@ -124,6 +124,11 @@ bool rebind(ProfileTarget target, binding::ControlId control, binding::PhysicalI
 bool set_port_controller(uint32_t port, input::SourceId source);
 void set_port_auto(uint32_t port);
 void clear_port(uint32_t port);
+// A synthetic controller (input::create_source) has a profile of its own, found by its name, and takes no port of its
+// own. Attached to a port, it plays beside the port's controller until it is detached or destroyed; a controller is
+// attached to one port at a time.
+bool attach_controller(uint32_t port, input::SourceId source);
+void detach_controller(input::SourceId source);
 [[nodiscard]] bool connected(uint32_t port);
 [[nodiscard]] binding::State& gameplay_state(uint32_t port);
 

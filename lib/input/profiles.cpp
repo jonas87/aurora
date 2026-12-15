@@ -23,6 +23,7 @@ std::array<Profile, 4> keyboards;
 std::list<Profile> controllers;
 std::array<PortPreference, 4> preferences{{{PortAssignment::Auto}, {}, {}, {}}};
 std::array<input::SourceId, 4> assigned{};
+std::array<std::vector<input::SourceId>, 4> attached;
 std::array<std::vector<Binding>, 4> keyboardDefaults;
 std::vector<Binding> controllerDefaults;
 std::filesystem::path directory;
@@ -43,6 +44,17 @@ std::string normalize_serial(std::string serial) {
 
 bool adapter(const ControllerIdentity& id) { return id.vid == 0x057e && id.pid == 0x0337; }
 
+// A synthetic controller's identity is its name, under a prefix no SDL GUID has.
+constexpr std::string_view kSyntheticGuid = "synthetic:";
+
+bool synthetic(const ControllerIdentity& id) { return id.guid.starts_with(kSyntheticGuid); }
+
+bool synthetic_controller(input::SourceId source) {
+  const auto info = input::find_source(source);
+  return info && info->kind == input::InputSource::Kind::Controller &&
+         info->origin == input::InputSource::Origin::Synthetic;
+}
+
 int match(const ControllerIdentity& saved, const ControllerIdentity& current) {
   if (saved.guid.empty() || (adapter(saved) && saved.port != current.port)) {
     return 0;
@@ -59,7 +71,9 @@ int match(const ControllerIdentity& saved, const ControllerIdentity& current) {
 void assign() {
   std::vector<input::SourceId> available;
   for (const auto& source : input::sources()) {
-    if (source.kind == input::InputSource::Kind::Controller && controller_identity(source.id)) {
+    // A synthetic controller takes no port of its own: it is attached to one.
+    if (source.kind == input::InputSource::Kind::Controller &&
+        source.origin == input::InputSource::Origin::Physical && controller_identity(source.id)) {
       available.push_back(source.id);
     }
   }
@@ -164,6 +178,10 @@ Profile* get(ProfileTarget target) {
   Profile profile;
   profile.settings.emulateTriggers = !(adapter(*identity) || identity->pid == 0x2073);
   for (const auto& candidate : controllers) {
+    if (synthetic(*identity)) {
+      break;
+    }
+
     if (candidate.identity.vid == identity->vid && candidate.identity.pid == identity->pid &&
         (!adapter(*identity) || candidate.identity.port == identity->port)) {
       profile = candidate;
@@ -645,6 +663,13 @@ Profile decode_profile(const Json& j, ProfileTarget target) {
 } // namespace
 
 std::optional<ControllerIdentity> controller_identity(input::SourceId source) {
+  if (synthetic_controller(source)) {
+    ControllerIdentity id;
+    id.name = input::source_name(source);
+    id.guid = std::string(kSyntheticGuid) + id.name;
+    return id;
+  }
+
   auto* gamepad = SDL_GetGamepadFromID(input::gamepad_for_source(source));
   if (!gamepad) {
     return std::nullopt;
@@ -832,7 +857,7 @@ bool set_port_controller(uint32_t port, input::SourceId source) {
   detail::initialize_profiles();
   assign();
   auto id = controller_identity(source);
-  if (port >= 4 || !id) {
+  if (port >= 4 || !id || synthetic(*id)) {
     return false;
   }
 
@@ -868,6 +893,30 @@ void clear_port(uint32_t port) {
     preferences[port] = {};
     assign();
     ++generation;
+  }
+}
+
+bool attach_controller(uint32_t port, input::SourceId source) {
+  detail::initialize_profiles();
+  if (port >= 4 || !synthetic_controller(source)) {
+    return false;
+  }
+
+  if (std::ranges::find(attached[port], source) != attached[port].end()) {
+    return true;
+  }
+
+  detach_controller(source);
+  attached[port].push_back(source);
+  ++generation;
+  return true;
+}
+
+void detach_controller(input::SourceId source) {
+  for (auto& list : attached) {
+    if (std::erase(list, source) != 0) {
+      ++generation;
+    }
   }
 }
 
@@ -1039,6 +1088,12 @@ std::shared_ptr<const binding::BindingSet> resolve_port(uint32_t port) {
   append(*set, ProfileTarget::keyboard(port));
   if (auto source = port_controller(port)) {
     append(*set, ProfileTarget::controller(source));
+  }
+
+  for (const auto source : attached[port]) {
+    if (synthetic_controller(source)) {
+      append(*set, ProfileTarget::controller(source));
+    }
   }
 
   return set;

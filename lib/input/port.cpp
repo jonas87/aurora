@@ -273,7 +273,10 @@ std::shared_ptr<const BindingSet> binding_set(uint32_t port) {
 
 std::shared_ptr<const BindingSet> controller_binding_set(SourceId controller) {
   const auto it = gamepad::g_GameControllers.find(input::gamepad_for_source(controller));
-  if (it == gamepad::g_GameControllers.end()) {
+  const auto info = input::find_source(controller);
+  const bool synthetic = info && info->kind == input::InputSource::Kind::Controller &&
+                         info->origin == input::InputSource::Origin::Synthetic;
+  if (it == gamepad::g_GameControllers.end() && !synthetic) {
     return nullptr;
   }
 
