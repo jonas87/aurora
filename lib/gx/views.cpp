@@ -50,6 +50,15 @@ Mat4x4<float> view_rows(const AuroraView& view, const Vec4<float>& depth, const 
 bool usable(const AuroraView& view) noexcept {
   return view.tangentRight > view.tangentLeft && view.tangentUp > view.tangentDown;
 }
+
+// A screen's view of a projection: the projection's picture moved across by the view's shift, from the view's pose.
+Mat4x4<float> screen_projection(const AuroraView& view, const Mat4x4<float>& projection) noexcept {
+  auto shifted = projection;
+  for (size_t c = 0; c < 4; ++c) {
+    shifted[0][c] += view.screenShift * projection[3][c];
+  }
+  return multiply(shifted, pose_matrix(view));
+}
 } // namespace
 
 void set(const AuroraViews* views) noexcept {
@@ -61,12 +70,14 @@ void set(const AuroraViews* views) noexcept {
   g_set.count = std::min<u32>(views->count, AURORA_MAX_VIEWS);
   for (u32 i = 0; i < g_set.count; ++i) {
     g_set.views[i] = views->views[i];
-    if (!usable(g_set.views[i])) {
+    if (!views->screen && !usable(g_set.views[i])) {
       g_set.count = 0;
     }
   }
   g_set.planeDistance = views->planeDistance;
   g_set.tag = views->tag;
+  g_set.screen = views->screen;
+  g_set.alone = views->alone && g_set.count != 0;
 }
 
 void begin_frame() noexcept {
@@ -82,7 +93,9 @@ GXAuroraViewKind draw_kind() noexcept {
   case GX_AURORA_VIEW_SCENE:
     return g_gxState.projType == GX_PERSPECTIVE ? GX_AURORA_VIEW_SCENE : GX_AURORA_VIEW_SCREEN;
   case GX_AURORA_VIEW_PLANE:
-    return g_sceneProjectionKnown && g_current.planeDistance > 0.f ? GX_AURORA_VIEW_PLANE : GX_AURORA_VIEW_SCREEN;
+    // A screen's plane is its own surface.
+    return g_sceneProjectionKnown && g_current.planeDistance > 0.f && !g_current.screen ? GX_AURORA_VIEW_PLANE
+                                                                                        : GX_AURORA_VIEW_SCREEN;
   default:
     return GX_AURORA_VIEW_SCREEN;
   }
@@ -97,6 +110,9 @@ void note_scene_projection(const Mat4x4<float>& uploaded) noexcept {
 
 Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& uploaded) noexcept {
   const auto& frameView = g_current.views[view];
+  if (g_current.screen) {
+    return screen_projection(frameView, uploaded);
+  }
   const auto pose = pose_matrix(frameView);
   if (kind == GX_AURORA_VIEW_SCENE) {
     // The view's x and y, the draw's own depth and w (the distance along -z), from the view's pose.

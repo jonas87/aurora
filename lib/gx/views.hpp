@@ -6,8 +6,8 @@
 
 #include <array>
 
-// A frame's views (AuroraSetViews): the views a frame is drawn in besides flat, and the projections its draws take in
-// them by their view kind (GXSetViewKind).
+// A frame's views (AuroraSetViews): the views a frame is drawn in besides flat or alone, and the projections its draws
+// take in them by their view kind (GXSetViewKind).
 namespace aurora::gx::views {
 
 struct FrameViews {
@@ -15,6 +15,8 @@ struct FrameViews {
   std::array<AuroraView, AURORA_MAX_VIEWS> views{};
   f32 planeDistance = 0.f;
   u64 tag = 0;
+  bool screen = false;
+  bool alone = false;
 };
 
 // Sets the views of the frames begun from now on; any thread.
@@ -30,7 +32,8 @@ GXAuroraViewKind draw_kind() noexcept;
 // Notes the projection, as uploaded, of a draw through the camera: the plane of the plane draws covers what it sees.
 void note_scene_projection(const Mat4x4<float>& uploaded) noexcept;
 // The projection a draw of a kind (GX_AURORA_VIEW_SCENE or GX_AURORA_VIEW_PLANE) takes in one of the frame's views,
-// from its projection as uploaded (uploaded_projection).
+// from its projection as uploaded (uploaded_projection). A screen's view takes the draw's projection, its picture moved
+// across by the view's shift, from the view's pose.
 Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& uploaded) noexcept;
 
 } // namespace aurora::gx::views

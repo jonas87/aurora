@@ -26,12 +26,13 @@ inline constexpr uint32_t FlatView = UINT32_MAX;
 uint32_t current_view() noexcept;
 
 namespace detail {
-// One encoding of a frame's ops. A frame with views is encoded once for each view, then flat: the first encoding
-// also runs what is done once (the array cache fills and the encoder tasks), and only the flat one reads back and
-// resamples for the window.
+// One encoding of a frame's ops. A frame with views is encoded once for each view, then flat, or with its views alone
+// its first view last: the first encoding also runs what is done once (the array cache fills and the encoder tasks),
+// and only the last, the frame's own, reads back and resamples for the window.
 struct Encoding {
   uint32_t view = FlatView;
   bool first = true;
+  bool last = true;
 };
 void encode_op(wgpu::CommandEncoder& encoder, FramePacket& frame, const FrameOp& op, Encoding encoding = {});
 // Only the op's array cache fills, for an op with nothing else to encode (push_cached_storage has counted on them).

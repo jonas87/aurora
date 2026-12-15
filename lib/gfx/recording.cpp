@@ -697,17 +697,18 @@ const XfbImage* displayed_xfb() noexcept {
   return latest;
 }
 
-// The frame buffer the frame's own display copy started last, which each of a frame's encodings writes; null when
-// the frame made no display copy. The video interface may show an earlier frame's.
+// The frame buffer the frame's own display copy started first, which each of a frame's encodings writes; null when
+// the frame made no display copy. The video interface may show an earlier frame's. A later copy of the frame into
+// another frame buffer takes what the first left in the embedded frame buffer, which that copy may have cleared.
 const XfbImage* frame_xfb(uint64_t frameId) noexcept {
-  const XfbImage* latest = nullptr;
+  const XfbImage* first = nullptr;
   for (const auto& image : g_xfbImages) {
     if (image.texture.view && image.startFrame == frameId &&
-        (latest == nullptr || image.startOrder > latest->startOrder)) {
-      latest = &image;
+        (first == nullptr || image.startOrder < first->startOrder)) {
+      first = &image;
     }
   }
-  return latest;
+  return first;
 }
 
 // The source fits within the largest part of the target with the area's aspect ratio (0: the whole target).

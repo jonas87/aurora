@@ -85,11 +85,17 @@ const wgpu::Texture& view_texture(uint32_t view, const webgpu::TextureWithSample
 
 // A frame with views, at its end: its ops encoded for each view, the view's picture copied out after them, then for
 // the flat frame, which leaves every target as the flat frame leaves it for the present, the readbacks and the frames
-// after.
+// after. With its views alone the first view is encoded last, in the flat frame's place.
 void encode_views(wgpu::CommandEncoder& encoder, detail::FramePacket& packet) {
-  for (uint32_t view = 0; view < packet.viewCount; ++view) {
+  for (uint32_t step = 0; step < packet.viewCount; ++step) {
+    const uint32_t view = packet.viewsAlone ? packet.viewCount - 1 - step : step;
+    const detail::Encoding encoding{
+        .view = view,
+        .first = step == 0,
+        .last = packet.viewsAlone && view == 0,
+    };
     for (const auto& op : packet.ops) {
-      detail::encode_op(encoder, packet, op, {.view = view, .first = view == 0});
+      detail::encode_op(encoder, packet, op, encoding);
     }
     const auto& source = packet.viewSource;
     if (source.texture) {
@@ -99,8 +105,11 @@ void encode_views(wgpu::CommandEncoder& encoder, detail::FramePacket& packet) {
       encoder.CopyTextureToTexture(&from, &to, &size);
     }
   }
+  if (packet.viewsAlone) {
+    return;
+  }
   for (const auto& op : packet.ops) {
-    detail::encode_op(encoder, packet, op, {.view = FlatView, .first = false});
+    detail::encode_op(encoder, packet, op, {.view = FlatView, .first = false, .last = true});
   }
 }
 } // namespace
@@ -732,6 +741,7 @@ bool begin_frame() {
   frame.stagingBuffer = *stagingSlot;
   frame.viewCount = gx::views::current().count;
   frame.viewTag = gx::views::current().tag;
+  frame.viewsAlone = gx::views::current().alone;
   prepare_recording();
   frame.efb = efb::prepare_frame();
   size_t bufferOffset = 0;

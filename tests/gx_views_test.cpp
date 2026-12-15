@@ -173,3 +173,81 @@ TEST_F(GXViewsTest, PlaneViewShowsThePictureAtThePlaneDistance) {
   EXPECT_NEAR(centre[0] / centre[3], -0.1f, 1e-5f);
   EXPECT_NEAR(centre[1] / centre[3], 0.f, 1e-6f);
 }
+
+namespace {
+
+// A screen's view: a pair of eyes on the camera, this one at x in the camera's space.
+AuroraView screen_view(float x, float shift) {
+  AuroraView out{};
+  out.pose[0][0] = 1.f;
+  out.pose[1][1] = 1.f;
+  out.pose[2][2] = 1.f;
+  out.pose[0][3] = -x;
+  out.screenShift = shift;
+  return out;
+}
+
+void begin_screen(std::initializer_list<AuroraView> list, float planeDistance = 0.f, bool alone = false) {
+  AuroraViews views{};
+  for (const auto& entry : list) {
+    views.views[views.count++] = entry;
+  }
+  views.planeDistance = planeDistance;
+  views.screen = true;
+  views.alone = alone;
+  AuroraSetViews(&views);
+  views::begin_frame();
+}
+
+} // namespace
+
+TEST_F(GXViewsTest, ScreenViewsNeedNoFieldOfView) {
+  begin_screen({screen_view(-0.5f, -0.1f), screen_view(0.5f, 0.1f)});
+  EXPECT_EQ(views::current().count, 2u);
+  EXPECT_TRUE(views::current().screen);
+}
+
+TEST_F(GXViewsTest, ScreenViewMovesTheDrawsPictureAcross) {
+  begin_screen({screen_view(0.f, 0.1f)});
+  const auto uploaded = perspective(-1.2f, 0.8f, -0.6f, 0.9f);
+  const auto proj = views::projection(GX_AURORA_VIEW_SCENE, 0, uploaded);
+  for (const auto& point : {Vec4{0.f, 0.f, -3.f, 1.f}, Vec4{0.7f, -0.4f, -2.f, 1.f}, Vec4{-5.f, 3.f, -40.f, 1.f}}) {
+    const auto flat = transform(uploaded, point);
+    const auto seen = transform(proj, point);
+    EXPECT_NEAR(seen[0] / seen[3], flat[0] / flat[3] + 0.1f, 1e-5f);
+    EXPECT_NEAR(seen[1] / seen[3], flat[1] / flat[3], 1e-5f);
+    EXPECT_NEAR(seen[2] / seen[3], flat[2] / flat[3], 1e-5f);
+  }
+}
+
+TEST_F(GXViewsTest, ScreenViewsSeeTheirScreensDistanceAsTheCameraDoes) {
+  // Eyes a unit apart, their pictures moved apart by half the picture's width: with a projection of unit scale a
+  // point two units ahead lies where the camera sees it, and one far away lies a quarter of the width aside.
+  begin_screen({screen_view(-0.5f, -0.25f), screen_view(0.5f, 0.25f)});
+  const auto uploaded = perspective(-1.f, 1.f, -1.f, 1.f);
+  for (u32 view = 0; view < 2; ++view) {
+    const auto proj = views::projection(GX_AURORA_VIEW_SCENE, view, uploaded);
+    const Vec4 near{0.3f, 0.2f, -2.f, 1.f};
+    const auto flat = transform(uploaded, near);
+    const auto seen = transform(proj, near);
+    EXPECT_NEAR(seen[0] / seen[3], flat[0] / flat[3], 1e-5f);
+    EXPECT_NEAR(seen[1] / seen[3], flat[1] / flat[3], 1e-5f);
+    const auto far = transform(proj, Vec4{0.f, 0.f, -1.e5f, 1.f});
+    EXPECT_NEAR(far[0] / far[3], view == 0 ? -0.25f : 0.25f, 1e-4f);
+  }
+}
+
+TEST_F(GXViewsTest, PlaneDrawsLieOnAScreen) {
+  views::note_scene_projection(perspective(-1.f, 1.f, -1.f, 1.f));
+  gxState().viewKind = GX_AURORA_VIEW_PLANE;
+  begin_screen({screen_view(-0.5f, -0.1f), screen_view(0.5f, 0.1f)}, 10.f);
+  EXPECT_EQ(views::draw_kind(), GX_AURORA_VIEW_SCREEN);
+}
+
+TEST_F(GXViewsTest, OnlyAFrameWithViewsIsDrawnInThemAlone) {
+  begin_screen({screen_view(-0.5f, -0.1f), screen_view(0.5f, 0.1f)}, 0.f, true);
+  EXPECT_TRUE(views::current().alone);
+  begin_screen({}, 0.f, true);
+  EXPECT_EQ(views::current().count, 0u);
+  EXPECT_FALSE(views::current().alone);
+}

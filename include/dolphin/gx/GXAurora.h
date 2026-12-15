@@ -265,7 +265,8 @@ void GXSetProjectionFull(const void* mtx);
  * A frame begun with views (AuroraSetViews) is drawn once in each view and then flat, as the game drew it; the flat
  * frame is presented, and each view's picture is handed to the frame output callback (aurora::webgpu). The game draws
  * the frame once, with its own camera: each draw is drawn in the views as its view kind says. Readbacks read the flat
- * frame; a program's encoder tasks (aurora/gfx.hpp) run once, in the first view's encoding.
+ * frame; a program's encoder tasks (aurora/gfx.hpp) run once, in the first encoding. A frame drawn in its views alone
+ * is not drawn flat: its first view is drawn last and takes the flat frame's place, presented and read back.
  */
 
 #define AURORA_MAX_VIEWS 2
@@ -298,6 +299,9 @@ typedef struct {
   /* The view's pose: the rigid transform from the camera's view space (GX's: x right, y up, looking along -z) to the
      view's, as a 3x4 matrix of rows. */
   f32 pose[3][4];
+  /* For a screen's views (AuroraViews::screen): how far the view's picture moves across, in normalised device
+     coordinates (the picture being 2 wide), right positive. */
+  f32 screenShift;
 } AuroraView;
 
 typedef struct {
@@ -308,6 +312,13 @@ typedef struct {
   f32 planeDistance;
   /* The program's own, handed back with the pictures of the frames drawn in these views. */
   u64 tag;
+  /* The views are a stereoscopic screen's, a pair of eyes on the camera: each sees through the draw's own projection
+     rather than its field of view (its tangents are unused), from its pose, its picture moved across by its screen
+     shift. What lies far away is then seen behind the screen, and the plane's draws lie on it with its other draws on
+     the screen. */
+  bool screen;
+  /* The frame is drawn in its views alone, not flat: the first view is drawn last and takes the flat frame's place. */
+  bool alone;
 } AuroraViews;
 
 /**

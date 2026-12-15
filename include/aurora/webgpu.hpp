@@ -34,7 +34,8 @@ inline constexpr uint32_t MaxViews = 2;
 
 /// A frame's output: the texture its primary present shows (the external frame buffer as the window gets it), with
 /// its size and format. A frame begun with views (AuroraSetViews) also gives the frame as each view sees it, at the
-/// external frame buffer's size and in its format, and the views' tag; a frame drawn flat only gives none.
+/// external frame buffer's size and in its format, and the views' tag; a frame drawn flat only gives none. A frame
+/// drawn in its views alone presents its first view's picture.
 struct FrameOutput {
   wgpu::Texture texture;
   wgpu::Extent3D size;

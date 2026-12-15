@@ -504,12 +504,12 @@ void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op,
     }
     break;
   case FrameOpType::Readback:
-    if (op.readbackTask != nullptr && encoding.view == FlatView) {
+    if (op.readbackTask != nullptr && encoding.last) {
       readback::gpu::encode_job(cmd, frame, op.readbackTask->job);
     }
     break;
   case FrameOpType::Resample:
-    if (op.resampleTask != nullptr && encoding.view == FlatView) {
+    if (op.resampleTask != nullptr && encoding.last) {
       const auto& [source, destination, uniformRange] = *op.resampleTask;
       webgpu::resample(cmd, source, destination, resources().uniformBuffer, uniformRange.offset);
     }
