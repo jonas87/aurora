@@ -409,7 +409,7 @@ TEST_F(InputProfilesTest, IdenticalControllersKeepTheExplicitLiveAssignment) {
   EXPECT_EQ(pad::port_preference(0).state, pad::PortAssignment::None);
 }
 
-TEST_F(InputProfilesTest, SyntheticControllersHaveTheirOwnProfilesAndPlayBesideAPortsController) {
+TEST_F(InputProfilesTest, SyntheticControllersHaveStandardProfilesOfTheirOwnBesideAPortsController) {
   const auto& c = pad::controls();
   const auto gamepad = controller();
   const auto synthetic = input::create_source(input::InputSource::Kind::Controller, "Test Synthetic");
@@ -433,10 +433,12 @@ TEST_F(InputProfilesTest, SyntheticControllersHaveTheirOwnProfilesAndPlayBesideA
   EXPECT_TRUE(pad::binding_set(0)->references(gamepad));
   press(gamepad, SDL_GAMEPAD_BUTTON_EAST);
   input::inject({.source = synthetic, .payload = input::InputEvent::ButtonChanged{SDL_GAMEPAD_BUTTON_NORTH, true}});
+  input::inject({.source = synthetic, .payload = input::InputEvent::ButtonChanged{SDL_GAMEPAD_BUTTON_SOUTH, true}});
   std::array<PADStatus, 4> status;
   PADRead(status.data());
   EXPECT_NE(status[0].button & PAD_BUTTON_B, 0);
   EXPECT_NE(status[0].button & PAD_TRIGGER_Z, 0);
+  EXPECT_NE(status[0].button & PAD_BUTTON_A, 0);
   EXPECT_TRUE(input::raw_button_pressed(synthetic.id, SDL_GAMEPAD_BUTTON_NORTH));
 
   ASSERT_TRUE(pad::attach_controller(1, synthetic.id));

@@ -263,36 +263,10 @@ bool read_string(std::istream& stream, std::string& value) {
 }
 } // namespace
 
-std::vector<Binding> default_pad_bindings(input::SourceId source) {
-  const auto it = gamepad::g_GameControllers.find(input::gamepad_for_source(source));
-  if (it == gamepad::g_GameControllers.end()) {
-    return {};
-  }
-
-  const auto& controller = it->second;
-  const auto* buttons = &g_defaultButtonsStandard;
-  switch (SDL_GetGamepadType(controller.m_controller)) {
-  case SDL_GAMEPAD_TYPE_XBOX360:
-    buttons = &g_defaultButtonsXBox360;
-    break;
-  case SDL_GAMEPAD_TYPE_XBOXONE:
-    buttons = &g_defaultButtonsXBox360;
-    break;
-  case SDL_GAMEPAD_TYPE_GAMECUBE:
-    buttons = &g_defaultButtonsGamecube;
-    break;
-  case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
-    buttons = controller.m_pid == 0x2073 ? &g_defaultButtonsNSOGamecube : &g_defaultButtonsProCon;
-    break;
-  default:
-    break;
-  }
-
-  Profile p;
-  p.settings.emulateTriggers = !(controller.m_isGameCube || controller.m_pid == 0x2073);
-  convert(p, buttons->data(), g_defaultAxes.data(), false);
+// A profile's bindings, and the extended buttons' defaults.
+static std::vector<Binding> with_extended_buttons(const Profile& p) {
   std::vector<Binding> result;
-  for (auto& [name, list] : p.bindings) {
+  for (const auto& [name, list] : p.bindings) {
     result.insert(result.end(), list.begin(), list.end());
   }
 
@@ -320,6 +294,47 @@ std::vector<Binding> default_pad_bindings(input::SourceId source) {
   }
 
   return result;
+}
+
+std::vector<Binding> default_pad_bindings(input::SourceId source) {
+  const auto it = gamepad::g_GameControllers.find(input::gamepad_for_source(source));
+  if (it == gamepad::g_GameControllers.end()) {
+    // A synthetic controller has the standard layout.
+    const auto info = input::find_source(source);
+    if (!info || info->kind != input::InputSource::Kind::Controller ||
+        info->origin != input::InputSource::Origin::Synthetic) {
+      return {};
+    }
+
+    Profile p;
+    p.settings.emulateTriggers = true;
+    convert(p, g_defaultButtonsStandard.data(), g_defaultAxes.data(), false);
+    return with_extended_buttons(p);
+  }
+
+  const auto& controller = it->second;
+  const auto* buttons = &g_defaultButtonsStandard;
+  switch (SDL_GetGamepadType(controller.m_controller)) {
+  case SDL_GAMEPAD_TYPE_XBOX360:
+    buttons = &g_defaultButtonsXBox360;
+    break;
+  case SDL_GAMEPAD_TYPE_XBOXONE:
+    buttons = &g_defaultButtonsXBox360;
+    break;
+  case SDL_GAMEPAD_TYPE_GAMECUBE:
+    buttons = &g_defaultButtonsGamecube;
+    break;
+  case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    buttons = controller.m_pid == 0x2073 ? &g_defaultButtonsNSOGamecube : &g_defaultButtonsProCon;
+    break;
+  default:
+    break;
+  }
+
+  Profile p;
+  p.settings.emulateTriggers = !(controller.m_isGameCube || controller.m_pid == 0x2073);
+  convert(p, buttons->data(), g_defaultAxes.data(), false);
+  return with_extended_buttons(p);
 }
 
 void migrate_legacy(const std::filesystem::path& path, std::vector<std::filesystem::path>& migrated,
