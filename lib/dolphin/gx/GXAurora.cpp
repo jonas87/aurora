@@ -63,6 +63,12 @@ void GXSetViewKind(GXAuroraViewKind kind) {
   GX_WRITE_U8(kind);
 }
 
+void GXSetViewDepth(f32 distance, f32 scale) {
+  GX_WRITE_AURORA(GX_AURORA_SET_VIEW_DEPTH);
+  GX_WRITE_F32(distance);
+  GX_WRITE_F32(scale);
+}
+
 void AuroraSetViews(const AuroraViews* views) { aurora::gx::views::set(views); }
 
 void AuroraReserveCopyTextures(GXTexFmt format, u32 divisor, u32 count, GXBool paletteResults) {

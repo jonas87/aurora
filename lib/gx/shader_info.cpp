@@ -744,7 +744,7 @@ static u32 build_view_uniforms(ByteBuffer& target, gfx::Range range, const Unifo
   if (kind == GX_AURORA_VIEW_SCENE) {
     views::note_scene_projection(uploaded);
   }
-  if (kind == GX_AURORA_VIEW_SCREEN) {
+  if (kind == GX_AURORA_VIEW_SCREEN && (!frameViews.screen || g_gxState.viewDepth == 0.f)) {
     return 0;
   }
   // The flat block, kept aside while the copies are appended to the same buffer.

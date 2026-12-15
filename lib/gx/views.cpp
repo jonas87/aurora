@@ -110,6 +110,23 @@ void note_scene_projection(const Mat4x4<float>& uploaded) noexcept {
 
 Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& uploaded) noexcept {
   const auto& frameView = g_current.views[view];
+  if (g_current.screen && kind == GX_AURORA_VIEW_SCREEN) {
+    // A draw on the screen seen at its depth (GXSetViewDepth): its picture moved across the frame as that of a point
+    // of the scene at the distance D ahead is, which a projection of x scale S across the frame takes from the
+    // view's pose to S * pose[0][3] / D + shift; in the draw's viewport, by as much more as the frame is wider.
+    auto shifted = uploaded;
+    const float distance = g_gxState.viewDepth;
+    const float viewport = g_gxState.logicalViewport.width;
+    const float frame = static_cast<float>(logical_fb_size().x);
+    if (distance > 0.f && viewport > 0.f && frame > 0.f) {
+      const float across =
+          (g_gxState.viewDepthScale * frameView.pose[0][3] / distance + frameView.screenShift) * frame / viewport;
+      for (size_t c = 0; c < 4; ++c) {
+        shifted[0][c] += across * uploaded[3][c];
+      }
+    }
+    return shifted;
+  }
   if (g_current.screen) {
     return screen_projection(frameView, uploaded);
   }

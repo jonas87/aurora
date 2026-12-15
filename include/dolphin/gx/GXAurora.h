@@ -141,6 +141,9 @@ extern "C" {
 /** Sets the view kind of the draws that follow (GXSetViewKind). Followed by a u8 GXAuroraViewKind. */
 #define GX_AURORA_SET_VIEW_KIND 0x0043
 
+/** Sets the depth of the draws that follow on a stereoscopic screen (GXSetViewDepth). Followed by two f32s. */
+#define GX_AURORA_SET_VIEW_DEPTH 0x0044
+
 /**
  * Asynchronous readback of EFB points.
  *
@@ -289,6 +292,16 @@ typedef enum _GXAuroraViewKind {
  * Sets how the draws that follow are drawn in a frame's views; the state is kept from frame to frame.
  */
 void GXSetViewKind(GXAuroraViewKind kind);
+
+/**
+ * Sets the depth at which the draws that follow are seen in a stereoscopic screen's views (AuroraViews::screen) when
+ * they lie on the screen (GX_AURORA_VIEW_SCREEN, and the orthographic draws by their projection): that of a point of
+ * the scene a distance before the camera, in the camera's units, seen through a perspective projection drawn across
+ * the frame whose x scale (its [0][0]) is given. Each view's picture of them moves across the frame as the point's
+ * does, whatever the draw's viewport. A distance of 0, the default, keeps them on the screen. Other views and other
+ * draws are unchanged. The state is kept from frame to frame.
+ */
+void GXSetViewDepth(f32 distance, f32 scale);
 
 typedef struct {
   /* The view's field of view: the tangents of its half-angles, left and down negative. */

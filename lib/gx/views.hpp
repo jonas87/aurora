@@ -33,7 +33,8 @@ GXAuroraViewKind draw_kind() noexcept;
 void note_scene_projection(const Mat4x4<float>& uploaded) noexcept;
 // The projection a draw of a kind (GX_AURORA_VIEW_SCENE or GX_AURORA_VIEW_PLANE) takes in one of the frame's views,
 // from its projection as uploaded (uploaded_projection). A screen's view takes the draw's projection, its picture moved
-// across by the view's shift, from the view's pose.
+// across by the view's shift, from the view's pose; a draw on a screen (GX_AURORA_VIEW_SCREEN) takes it moved across as
+// a point of the scene at its depth is (GXSetViewDepth).
 Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& uploaded) noexcept;
 
 } // namespace aurora::gx::views

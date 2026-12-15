@@ -853,6 +853,14 @@ void handle_aurora(ByteReader& reader) noexcept {
       g_gxState.viewKind = kind;
       g_gxState.dirty |= DirtyUniform;
     }
+  } else if (subCmd == GX_AURORA_SET_VIEW_DEPTH) {
+    const f32 distance = reader.read<f32>();
+    const f32 scale = reader.read<f32>();
+    if (distance != g_gxState.viewDepth || scale != g_gxState.viewDepthScale) {
+      g_gxState.viewDepth = distance;
+      g_gxState.viewDepthScale = scale;
+      g_gxState.dirty |= DirtyUniform;
+    }
   } else if (subCmd >= GX_AURORA_LOAD_ARRAYBASE && subCmd <= (GX_AURORA_LOAD_ARRAYBASE | 0x0f)) {
     const u32 attrIdx = subCmd - GX_AURORA_LOAD_ARRAYBASE + GX_VA_POS;
     const u64 arrayAddr = reader.read<u64>();

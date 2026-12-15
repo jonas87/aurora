@@ -355,6 +355,10 @@ struct GXState {
   std::array<Vec4<float>, AURORA_MAX_VIEWS> coplanarViewPlanes{};
   // How the draws are drawn in a frame's views (GXSetViewKind).
   GXAuroraViewKind viewKind = GX_AURORA_VIEW_BY_PROJECTION;
+  // The depth at which the draws that lie on a stereoscopic screen are seen, as a distance before the camera
+  // (GXSetViewDepth), 0 on the screen, and the x scale of the projection it is seen through.
+  float viewDepth = 0.f;
+  float viewDepthScale = 0.f;
   // The tangent and binormal of the last vertex sent with GX_NRM_NBT or GX_NRM_NBT3 normals. The
   // transform unit keeps them, and a vertex without them reads the kept ones.
   Vec4<float> latchedTangent{};
