@@ -244,6 +244,10 @@ DrawData freeze() noexcept {
   return DrawData{std::move(frozen)};
 }
 
+bool draws(const DrawData& drawData) noexcept {
+  return drawData.m_impl && drawData.m_impl->drawData.CmdListsCount > 0 && drawData.m_impl->drawData.TotalVtxCount > 0;
+}
+
 void render(const wgpu::RenderPassEncoder& pass, const DrawData& drawData) noexcept {
   ZoneScoped;
 

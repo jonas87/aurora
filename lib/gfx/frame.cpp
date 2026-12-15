@@ -63,6 +63,9 @@ void output_frame(const detail::FramePacket& packet, const present::Request& req
     output.viewSize = packet.viewSource.size;
     output.viewFormat = packet.viewSource.format;
     output.viewTag = packet.viewTag;
+  } else if (auto composed = present::compose(request)) {
+    output.composedSize = {composed.GetWidth(), composed.GetHeight(), 1};
+    output.composed = std::move(composed);
   }
   g_frameOutputCallback(output, g_frameOutputUser);
 }

@@ -29,7 +29,11 @@ private:
 
   friend DrawData freeze() noexcept;
   friend void render(const wgpu::RenderPassEncoder& pass, const DrawData& drawData) noexcept;
+  friend bool draws(const DrawData& drawData) noexcept;
 };
+
+// Whether frozen draw data draws anything.
+bool draws(const DrawData& drawData) noexcept;
 
 bool is_initialized() noexcept;
 void create_context() noexcept;

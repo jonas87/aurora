@@ -45,6 +45,10 @@ struct FrameOutput {
   wgpu::Extent3D viewSize;
   wgpu::TextureFormat viewFormat = wgpu::TextureFormat::Undefined;
   uint64_t viewTag = 0;
+  /// A frame without views that draws the program's ImGui windows: the window's picture of it, at the window's size,
+  /// with the windows over it, which texture lacks. Null for any other frame.
+  wgpu::Texture composed;
+  wgpu::Extent3D composedSize;
 };
 
 using FrameOutputCallback = void (*)(const FrameOutput& output, void* user);

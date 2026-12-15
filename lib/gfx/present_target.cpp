@@ -317,6 +317,94 @@ TargetSnapshot snapshot(PresentTargetId id, bool primary) {
   };
 }
 
+namespace {
+// Encodes the picture a request shows into a view of a target's size and format: the source in the request's viewport
+// on black, and for the primary target the program's ImGui windows over it. Profiled as the present's passes.
+void encode_picture(const wgpu::CommandEncoder& encoder, const wgpu::TextureView& view, wgpu::TextureFormat format,
+                    const Request& request, uint32_t width, uint32_t height, bool profiled) {
+  const wgpu::RenderPassColorAttachment attachment{
+      .view = view,
+      .loadOp = wgpu::LoadOp::Clear,
+      .storeOp = wgpu::StoreOp::Store,
+  };
+  const wgpu::RenderPassDescriptor passDesc{
+      .label = "EFB copy render pass",
+      .colorAttachmentCount = 1,
+      .colorAttachments = &attachment,
+      .timestampWrites = profiled ? webgpu::gpu_prof::pass_writes("Present blit") : nullptr,
+  };
+  auto pass = encoder.BeginRenderPass(&passDesc);
+  const auto& viewport = request.viewport;
+  pass.SetViewport(viewport.left, viewport.top, viewport.width, viewport.height, 0.f, 1.f);
+  const auto x = scissor_coord(std::floor(viewport.left), width);
+  const auto y = scissor_coord(std::floor(viewport.top), height);
+  pass.SetScissorRect(x, y, scissor_coord(std::ceil(viewport.left + viewport.width), width) - x,
+                      scissor_coord(std::ceil(viewport.top + viewport.height), height) - y);
+
+  pass.SetPipeline(webgpu::copy_pipeline(format));
+  pass.SetBindGroup(0, request.rmlBindGroup && !request.rmlOverlay ? request.rmlBindGroup
+                                                                   : webgpu::create_copy_bind_group(request.source));
+  pass.Draw(3);
+  if (request.rmlBindGroup && request.rmlOverlay) {
+    pass.SetPipeline(webgpu::copy_pipeline(format, true));
+    pass.SetBindGroup(0, request.rmlBindGroup);
+    pass.Draw(3);
+  }
+  pass.End();
+
+  if (request.primary && request.imguiDrawData) {
+    const wgpu::RenderPassColorAttachment imguiAttachment{
+        .view = view,
+        .loadOp = wgpu::LoadOp::Load,
+        .storeOp = wgpu::StoreOp::Store,
+    };
+    const wgpu::RenderPassDescriptor imguiPassDesc{
+        .label = "ImGui render pass",
+        .colorAttachmentCount = 1,
+        .colorAttachments = &imguiAttachment,
+        .timestampWrites = profiled ? webgpu::gpu_prof::pass_writes("ImGui") : nullptr,
+    };
+    const auto imguiPass = encoder.BeginRenderPass(&imguiPassDesc);
+    imguiPass.SetViewport(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f);
+    imguiPass.SetScissorRect(0, 0, width, height);
+    imgui::render(imguiPass, request.imguiDrawData);
+    imguiPass.End();
+  }
+}
+
+// The texture compose draws into, made anew when the window's size or format changes (render worker).
+wgpu::Texture g_composed;
+} // namespace
+
+wgpu::Texture compose(const Request& request) {
+  const auto& snapshot = request.target;
+  const auto width = snapshot.size.native_fb_width;
+  const auto height = snapshot.size.native_fb_height;
+  if (!request.primary || !imgui::draws(request.imguiDrawData) || !request.source.view || !width || !height ||
+      snapshot.format == wgpu::TextureFormat::Undefined) {
+    return {};
+  }
+  if (!g_composed || g_composed.GetWidth() != width || g_composed.GetHeight() != height ||
+      g_composed.GetFormat() != snapshot.format) {
+    const wgpu::TextureDescriptor descriptor{
+        .label = "Composed picture",
+        .usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding |
+                 wgpu::TextureUsage::CopySrc,
+        .size = {width, height, 1},
+        .format = snapshot.format,
+    };
+    g_composed = webgpu::g_device.CreateTexture(&descriptor);
+  }
+  const wgpu::CommandEncoderDescriptor encoderDesc{
+      .label = "Composed picture encoder",
+  };
+  auto encoder = webgpu::g_device.CreateCommandEncoder(&encoderDesc);
+  encode_picture(encoder, g_composed.CreateView(), snapshot.format, request, width, height, false);
+  const auto buffer = encoder.Finish();
+  webgpu::g_queue.Submit(1, &buffer);
+  return g_composed;
+}
+
 void submit(const Request& request) {
   const auto& snapshot = request.target;
   if (!snapshot.state || !request.source.view) {
@@ -385,60 +473,12 @@ void submit(const Request& request) {
     return;
   }
 
-  auto view = surfaceTexture.texture.CreateView();
   const auto encoderLabel = target.label + " encoder";
   const wgpu::CommandEncoderDescriptor encoderDesc{
       .label = encoderLabel.c_str(),
   };
   auto encoder = webgpu::g_device.CreateCommandEncoder(&encoderDesc);
-  const wgpu::RenderPassColorAttachment attachment{
-      .view = view,
-      .loadOp = wgpu::LoadOp::Clear,
-      .storeOp = wgpu::StoreOp::Store,
-  };
-  const wgpu::RenderPassDescriptor passDesc{
-      .label = "EFB copy render pass",
-      .colorAttachmentCount = 1,
-      .colorAttachments = &attachment,
-      .timestampWrites = webgpu::gpu_prof::pass_writes("Present blit"),
-  };
-  auto pass = encoder.BeginRenderPass(&passDesc);
-  const auto& viewport = request.viewport;
-  pass.SetViewport(viewport.left, viewport.top, viewport.width, viewport.height, 0.f, 1.f);
-  const auto x = scissor_coord(std::floor(viewport.left), width);
-  const auto y = scissor_coord(std::floor(viewport.top), height);
-  pass.SetScissorRect(x, y, scissor_coord(std::ceil(viewport.left + viewport.width), width) - x,
-                      scissor_coord(std::ceil(viewport.top + viewport.height), height) - y);
-
-  pass.SetPipeline(webgpu::copy_pipeline(snapshot.format));
-  pass.SetBindGroup(0, request.rmlBindGroup && !request.rmlOverlay ? request.rmlBindGroup
-                                                                   : webgpu::create_copy_bind_group(request.source));
-  pass.Draw(3);
-  if (request.rmlBindGroup && request.rmlOverlay) {
-    pass.SetPipeline(webgpu::copy_pipeline(snapshot.format, true));
-    pass.SetBindGroup(0, request.rmlBindGroup);
-    pass.Draw(3);
-  }
-  pass.End();
-
-  if (request.primary && request.imguiDrawData) {
-    const wgpu::RenderPassColorAttachment imguiAttachment{
-        .view = view,
-        .loadOp = wgpu::LoadOp::Load,
-        .storeOp = wgpu::StoreOp::Store,
-    };
-    const wgpu::RenderPassDescriptor imguiPassDesc{
-        .label = "ImGui render pass",
-        .colorAttachmentCount = 1,
-        .colorAttachments = &imguiAttachment,
-        .timestampWrites = webgpu::gpu_prof::pass_writes("ImGui"),
-    };
-    const auto imguiPass = encoder.BeginRenderPass(&imguiPassDesc);
-    imguiPass.SetViewport(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f);
-    imguiPass.SetScissorRect(0, 0, width, height);
-    imgui::render(imguiPass, request.imguiDrawData);
-    imguiPass.End();
-  }
+  encode_picture(encoder, surfaceTexture.texture.CreateView(), snapshot.format, request, width, height, true);
 
   const auto bufferLabel = target.label + " command buffer";
   const wgpu::CommandBufferDescriptor bufferDesc{
@@ -487,6 +527,7 @@ void shutdown() {
     }
     destroy_present_target(id);
   }
+  g_composed = nullptr;
 }
 
 void release_sdl_surfaces(const char* reason) {

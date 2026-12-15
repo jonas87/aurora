@@ -37,6 +37,10 @@ struct Request {
 };
 
 TargetSnapshot snapshot(PresentTargetId id, bool primary = false);
+// The picture the primary target shows for a request with the program's ImGui windows over it, drawn into a texture
+// of the target's size and format and submitted (render worker): for a program that shows the window's picture
+// elsewhere. Null where the request draws no ImGui windows. The texture is drawn anew at the next call.
+wgpu::Texture compose(const Request& request);
 void submit(const Request& request);
 void shutdown();
 void set_vsync(bool enabled) noexcept;
