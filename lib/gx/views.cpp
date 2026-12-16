@@ -136,22 +136,28 @@ Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& u
     return multiply(view_rows(frameView, uploaded[2], uploaded[3]), pose);
   }
 
-  // The draw's picture on the plane at distance D before the camera, where the scene projection S sees it: a point at
-  // normalised x and y lies at x = D * (x + S[0][2]) / S[0][0], y = D * (y + S[1][2]) / S[1][1], z = -D, which is
-  // linear in the draw's clip coordinates (x, y, z, w) as the matrix plane.
+  // The draw's picture on the plane dot(n, p) = D, where the scene projection S sees it: the camera's ray through a
+  // point at normalised x and y runs along r = ((x + S[0][2]) / S[0][0], (y + S[1][2]) / S[1][1], -1) and meets the
+  // plane at D * r / dot(n, r). With r scaled by the draw's w, that point's homogeneous coordinates (D * r, dot(n, r))
+  // are linear in the draw's clip coordinates (x, y, z, w) as the matrix plane. The views' plane faces the camera at
+  // their plane distance: n = (0, 0, -1).
   const auto& scene = g_sceneProjection;
-  const float distance = g_current.planeDistance;
+  const auto& own = g_gxState.viewPlane;
+  const bool ownPlane = own[3] > 0.f;
+  const float distance = ownPlane ? own[3] : g_current.planeDistance;
+  const Vec4<float> normal = ownPlane ? own : Vec4{0.f, 0.f, -1.f, 0.f};
   const Mat4x4<float> plane{
       Vec4{distance / scene[0][0], 0.f, 0.f, distance * scene[0][2] / scene[0][0]},
       Vec4{0.f, distance / scene[1][1], 0.f, distance * scene[1][2] / scene[1][1]},
       Vec4{0.f, 0.f, 0.f, -distance},
-      Vec4{0.f, 0.f, 0.f, 1.f},
+      Vec4{normal[0] / scene[0][0], normal[1] / scene[1][1], 0.f,
+           normal[0] * scene[0][2] / scene[0][0] + normal[1] * scene[1][2] / scene[1][1] - normal[2]},
   };
   const auto toView = multiply(multiply(view_rows(frameView, {}, Vec4{0.f, 0.f, -1.f, 0.f}), pose), plane);
   auto out = multiply(toView, uploaded);
-  // The draw keeps its own depth: its w on the plane is D times its own as seen from the camera, so its depth row
-  // times D gives each point the depth the draw gave it, as the views see it from the camera's position, and nearly
-  // so from beside it.
+  // The draw keeps its own depth: its w on the plane is D times its own as seen from the camera (the -z of D * r), so
+  // its depth row times D gives each point the depth the draw gave it, as the views see it from the camera's position,
+  // and nearly so from beside it.
   out[2] = uploaded[2] * Vec4{distance, distance, distance, distance};
   return out;
 }

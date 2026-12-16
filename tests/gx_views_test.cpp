@@ -174,6 +174,58 @@ TEST_F(GXViewsTest, PlaneViewShowsThePictureAtThePlaneDistance) {
   EXPECT_NEAR(centre[1] / centre[3], 0.f, 1e-6f);
 }
 
+TEST_F(GXViewsTest, ViewPlaneRoundTripsThroughTheFifo) {
+  GXSetViewPlane(0.f, 0.6f, -0.8f, 2.f);
+  auto bytes = capture_fifo();
+  reset_gx_state();
+  decode_fifo(bytes);
+  EXPECT_EQ(gxState().viewPlane, (Vec4{0.f, 0.6f, -0.8f, 2.f}));
+}
+
+TEST_F(GXViewsTest, OwnPlaneWithTheCamerasFieldKeepsThePicture) {
+  const auto scene = perspective(-1.f, 1.f, -0.5f, 0.5f);
+  views::note_scene_projection(scene);
+  begin_views({view(-1.f, 1.f, -0.5f, 0.5f)}, 10.f);
+  gxState().viewPlane = Vec4{0.36f, 0.48f, -0.8f, 0.7f};
+  const auto uploaded = orthographic();
+  const auto proj = views::projection(GX_AURORA_VIEW_PLANE, 0, uploaded);
+  for (const auto& point : {Vec4{0.f, 0.f, -0.5f, 1.f}, Vec4{0.7f, -0.4f, -0.2f, 1.f}, Vec4{-1.f, 1.f, -0.9f, 1.f}}) {
+    const auto flat = transform(uploaded, point);
+    const auto seen = transform(proj, point);
+    EXPECT_NEAR(seen[0] / seen[3], flat[0] / flat[3], 1e-5f);
+    EXPECT_NEAR(seen[1] / seen[3], flat[1] / flat[3], 1e-5f);
+    EXPECT_NEAR(seen[2] / seen[3], flat[2] / flat[3], 1e-5f);
+  }
+}
+
+TEST_F(GXViewsTest, OwnPlaneShowsThePictureOnIt) {
+  views::note_scene_projection(perspective(-1.f, 1.f, -1.f, 1.f));
+  // The view sits one unit right of the camera. The plane tilts back as it rises: dot((0, 0.6, -0.8), p) = 2.
+  begin_views({view(-1.f, 1.f, -1.f, 1.f, -1.f)}, 10.f);
+  gxState().viewPlane = Vec4{0.f, 0.6f, -0.8f, 2.f};
+  const auto proj = views::projection(GX_AURORA_VIEW_PLANE, 0, orthographic());
+  // The camera's ray through the picture's point (0.2, -0.3) runs along (0.2, -0.3, -1) and meets the plane at
+  // 2 / 0.62 times that.
+  const float along = 2.f / 0.62f;
+  const float x = 0.2f * along;
+  const float y = -0.3f * along;
+  const float z = -along;
+  const auto seen = transform(proj, Vec4{0.2f, -0.3f, -0.5f, 1.f});
+  EXPECT_NEAR(seen[0] / seen[3], (x - 1.f) / -z, 1e-5f);
+  EXPECT_NEAR(seen[1] / seen[3], y / -z, 1e-5f);
+}
+
+TEST_F(GXViewsTest, OwnPlaneOfDistanceZeroTakesTheViewsPlane) {
+  views::note_scene_projection(perspective(-1.f, 1.f, -1.f, 1.f));
+  begin_views({view(-1.f, 1.f, -1.f, 1.f, -1.f)}, 10.f);
+  const auto views_plane = views::projection(GX_AURORA_VIEW_PLANE, 0, orthographic());
+  gxState().viewPlane = Vec4{0.f, 0.6f, -0.8f, 0.f};
+  const auto proj = views::projection(GX_AURORA_VIEW_PLANE, 0, orthographic());
+  for (size_t r = 0; r < 4; ++r) {
+    EXPECT_EQ(proj[r], views_plane[r]);
+  }
+}
+
 namespace {
 
 // A screen's view: a pair of eyes on the camera, this one at x in the camera's space.

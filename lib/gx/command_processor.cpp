@@ -871,6 +871,15 @@ void handle_aurora(ByteReader& reader) noexcept {
       g_gxState.viewDepthScale = scale;
       g_gxState.dirty |= DirtyUniform;
     }
+  } else if (subCmd == GX_AURORA_SET_VIEW_PLANE) {
+    Vec4<float> plane;
+    for (size_t i = 0; i < 4; ++i) {
+      plane[i] = reader.read<f32>();
+    }
+    if (plane != g_gxState.viewPlane) {
+      g_gxState.viewPlane = plane;
+      g_gxState.dirty |= DirtyUniform;
+    }
   } else if (subCmd >= GX_AURORA_LOAD_ARRAYBASE && subCmd <= (GX_AURORA_LOAD_ARRAYBASE | 0x0f)) {
     const u32 attrIdx = subCmd - GX_AURORA_LOAD_ARRAYBASE + GX_VA_POS;
     const u64 arrayAddr = reader.read<u64>();

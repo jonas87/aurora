@@ -144,6 +144,9 @@ extern "C" {
 /** Sets the depth of the draws that follow on a stereoscopic screen (GXSetViewDepth). Followed by two f32s. */
 #define GX_AURORA_SET_VIEW_DEPTH 0x0044
 
+/** Sets the plane of the plane draws that follow (GXSetViewPlane). Followed by four f32s. */
+#define GX_AURORA_SET_VIEW_PLANE 0x0045
+
 /**
  * Asynchronous readback of EFB points.
  *
@@ -284,7 +287,8 @@ typedef enum _GXAuroraViewKind {
      orthographic projection is drawn on the screen. */
   GX_AURORA_VIEW_SCENE = 2,
   /* On a plane before the camera: the picture the draw makes on the screen, shown where the latest scene projection
-     sees it at the views' plane distance, keeping its own depth. Drawn on the screen before any scene projection. */
+     sees it on the views' plane (at their plane distance) or the draw's own (GXSetViewPlane), keeping its own depth.
+     Drawn on the screen before any scene projection. */
   GX_AURORA_VIEW_PLANE = 3,
 } GXAuroraViewKind;
 
@@ -302,6 +306,16 @@ void GXSetViewKind(GXAuroraViewKind kind);
  * draws are unchanged. The state is kept from frame to frame.
  */
 void GXSetViewDepth(f32 distance, f32 scale);
+
+/**
+ * Sets the plane on which the draws that follow lie in views around the camera (GX_AURORA_VIEW_PLANE): the points p of
+ * the camera's view space where dot(normal, p) = distance, the normal (normalX, normalY, normalZ) a unit vector away
+ * from the camera and the distance in the camera's units. Each point of a draw's picture lies where the camera's ray
+ * through it meets the plane, so that the camera sees the picture unchanged. A distance of 0, the default, takes the
+ * views' plane, facing the camera at their plane distance (AuroraViews::planeDistance). The state is kept from frame to
+ * frame.
+ */
+void GXSetViewPlane(f32 normalX, f32 normalY, f32 normalZ, f32 distance);
 
 typedef struct {
   /* The view's field of view: the tangents of its half-angles, left and down negative. */

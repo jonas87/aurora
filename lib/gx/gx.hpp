@@ -359,6 +359,9 @@ struct GXState {
   // (GXSetViewDepth), 0 on the screen, and the x scale of the projection it is seen through.
   float viewDepth = 0.f;
   float viewDepthScale = 0.f;
+  // The plane of the plane draws in the camera's view space (GXSetViewPlane): its normal, away from the camera, and its
+  // distance; a distance of 0 takes the views' plane.
+  Vec4<float> viewPlane{};
   // The tangent and binormal of the last vertex sent with GX_NRM_NBT or GX_NRM_NBT3 normals. The
   // transform unit keeps them, and a vertex without them reads the kept ones.
   Vec4<float> latchedTangent{};
