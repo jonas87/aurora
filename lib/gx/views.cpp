@@ -1,6 +1,7 @@
 #include "views.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 
 namespace aurora::gx::views {
@@ -33,6 +34,15 @@ Mat4x4<float> pose_matrix(const AuroraView& view) noexcept {
   };
 }
 
+// A view's turn as a 4x4 matrix: its pose without its move, the camera's view space turned as the view's is.
+Mat4x4<float> turn_matrix(const AuroraView& view) noexcept {
+  auto turn = pose_matrix(view);
+  for (size_t r = 0; r < 3; ++r) {
+    turn[r][3] = 0.f;
+  }
+  return turn;
+}
+
 // A view's projection in its own view space: x and y over its field of view, the depth and w rows given. With w the
 // distance along -z, a point at the left tangent lands at x = -1 and one at the right tangent at x = 1, and likewise
 // down and up for y.
@@ -51,13 +61,14 @@ bool usable(const AuroraView& view) noexcept {
   return view.tangentRight > view.tangentLeft && view.tangentUp > view.tangentDown;
 }
 
-// A screen's view of a projection: the projection's picture moved across by the view's shift, from the view's pose.
-Mat4x4<float> screen_projection(const AuroraView& view, const Mat4x4<float>& projection) noexcept {
+// A screen's view of a projection: the projection's picture moved across by the view's shift, from the view's pose
+// (or its turn alone).
+Mat4x4<float> screen_projection(const AuroraView& view, const Mat4x4<float>& projection, bool turnOnly) noexcept {
   auto shifted = projection;
   for (size_t c = 0; c < 4; ++c) {
     shifted[0][c] += view.screenShift * projection[3][c];
   }
-  return multiply(shifted, pose_matrix(view));
+  return multiply(shifted, turnOnly ? turn_matrix(view) : pose_matrix(view));
 }
 } // namespace
 
@@ -92,6 +103,8 @@ GXAuroraViewKind draw_kind() noexcept {
   case GX_AURORA_VIEW_BY_PROJECTION:
   case GX_AURORA_VIEW_SCENE:
     return g_gxState.projType == GX_PERSPECTIVE ? GX_AURORA_VIEW_SCENE : GX_AURORA_VIEW_SCREEN;
+  case GX_AURORA_VIEW_DISTANT:
+    return g_gxState.projType == GX_PERSPECTIVE ? GX_AURORA_VIEW_DISTANT : GX_AURORA_VIEW_SCREEN;
   case GX_AURORA_VIEW_PLANE:
     // A screen's plane is its own surface.
     return g_sceneProjectionKnown && g_current.planeDistance > 0.f && !g_current.screen ? GX_AURORA_VIEW_PLANE
@@ -127,14 +140,17 @@ Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& u
     }
     return shifted;
   }
+  const bool distant = kind == GX_AURORA_VIEW_DISTANT;
   if (g_current.screen) {
-    return screen_projection(frameView, uploaded);
+    return screen_projection(frameView, uploaded, distant);
+  }
+  if (kind == GX_AURORA_VIEW_SCENE || distant) {
+    // The view's x and y, the draw's own depth and w (the distance along -z), from the view's pose, or from its turn
+    // alone for a distant draw: seen from the camera's place, it lies as far as anything can.
+    return multiply(view_rows(frameView, uploaded[2], uploaded[3]),
+                    distant ? turn_matrix(frameView) : pose_matrix(frameView));
   }
   const auto pose = pose_matrix(frameView);
-  if (kind == GX_AURORA_VIEW_SCENE) {
-    // The view's x and y, the draw's own depth and w (the distance along -z), from the view's pose.
-    return multiply(view_rows(frameView, uploaded[2], uploaded[3]), pose);
-  }
 
   // The draw's picture on the plane dot(n, p) = D, where the scene projection S sees it: the camera's ray through a
   // point at normalised x and y runs along r = ((x + S[0][2]) / S[0][0], (y + S[1][2]) / S[1][1], -1) and meets the
@@ -170,6 +186,21 @@ Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& u
     out[2][c] = along * out[3][c] + distance * (depth[c] - along * w[c]);
   }
   return out;
+}
+
+float width_scale(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& uploaded) noexcept {
+  if (g_current.screen || kind == GX_AURORA_VIEW_SCREEN) {
+    return 1.f;
+  }
+  // A width in the frame's pixels spans an angle through the camera's projection (its y scale, over the frame's
+  // height); in the view it spans as many of the view's pixels as that angle does through the view's field.
+  const auto& frameView = g_current.views[view];
+  const float height = frameView.tangentUp - frameView.tangentDown;
+  const float camera = std::abs(kind == GX_AURORA_VIEW_PLANE ? g_sceneProjection[1][1] : uploaded[1][1]);
+  if (height <= 0.f || camera <= 0.f) {
+    return 1.f;
+  }
+  return 2.f / height / camera;
 }
 
 bool picture_matrix(u32 view, const Vec4<float>& mapping, Mat3x4<float>& matrix) noexcept {

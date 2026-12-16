@@ -4,6 +4,8 @@
 
 #include <dolphin/gx/GXAurora.h>
 
+#include <cmath>
+
 namespace views = aurora::gx::views;
 using aurora::Mat4x4;
 using aurora::Vec4;
@@ -147,6 +149,80 @@ TEST_F(GXViewsTest, SceneViewSeesFromItsPose) {
   const auto ahead = transform(proj, Vec4{0.5f, 0.f, -2.f, 1.f});
   EXPECT_NEAR(ahead[0] / ahead[3], 0.f, 1e-6f);
   EXPECT_NEAR(ahead[1] / ahead[3], 0.f, 1e-6f);
+}
+
+TEST_F(GXViewsTest, DistantViewSeesFromTheCamerasPlaceTurnedAsTheViewIs) {
+  // The view sits half a unit right of the camera, turned 30 degrees to the left (about y).
+  const float c = 0.8660254f;
+  const float s = 0.5f;
+  auto moved = view(-1.f, 1.f, -1.f, 1.f, -0.5f);
+  moved.pose[0][0] = c;
+  moved.pose[0][2] = -s;
+  moved.pose[2][0] = s;
+  moved.pose[2][2] = c;
+  auto turned = moved;
+  turned.pose[0][3] = 0.f;
+  const auto uploaded = perspective(-1.f, 1.f, -1.f, 1.f);
+  gxState().projType = GX_PERSPECTIVE;
+  gxState().viewKind = GX_AURORA_VIEW_DISTANT;
+
+  begin_views({moved});
+  EXPECT_EQ(views::draw_kind(), GX_AURORA_VIEW_DISTANT);
+  const auto distant = views::projection(GX_AURORA_VIEW_DISTANT, 0, uploaded);
+  const auto scene = views::projection(GX_AURORA_VIEW_SCENE, 0, uploaded);
+  begin_views({turned});
+  const auto fromCamera = views::projection(GX_AURORA_VIEW_SCENE, 0, uploaded);
+
+  const Vec4 point{0.3f, 0.2f, -1.f, 1.f};
+  const auto seen = transform(distant, point);
+  const auto expected = transform(fromCamera, point);
+  for (size_t r = 0; r < 4; ++r) {
+    EXPECT_NEAR(seen[r], expected[r], 1e-6f);
+  }
+  // Through the camera from the view's place, the same point is seen elsewhere.
+  const auto near = transform(scene, point);
+  EXPECT_GT(std::abs(near[0] / near[3] - seen[0] / seen[3]), 0.1f);
+
+  gxState().projType = GX_ORTHOGRAPHIC;
+  EXPECT_EQ(views::draw_kind(), GX_AURORA_VIEW_SCREEN);
+}
+
+TEST_F(GXViewsTest, DistantDrawOnAScreenLiesBehindItsPictureMovedAcross) {
+  AuroraViews screen{};
+  screen.count = 1;
+  screen.views[0] = view(-1.f, 1.f, -1.f, 1.f, -0.5f);
+  screen.views[0].screenShift = 0.1f;
+  screen.screen = true;
+  AuroraSetViews(&screen);
+  views::begin_frame();
+  const auto uploaded = perspective(-1.f, 1.f, -1.f, 1.f);
+  const auto proj = views::projection(GX_AURORA_VIEW_DISTANT, 0, uploaded);
+
+  const Vec4 point{0.3f, 0.2f, -2.f, 1.f};
+  const auto flat = transform(uploaded, point);
+  const auto seen = transform(proj, point);
+  EXPECT_NEAR(seen[0] / seen[3], flat[0] / flat[3] + 0.1f, 1e-6f);
+  EXPECT_NEAR(seen[1] / seen[3], flat[1] / flat[3], 1e-6f);
+}
+
+TEST_F(GXViewsTest, WidthsSpanTheCamerasAngleInAView) {
+  // The camera sees half as wide a field as the view (tangents of 0.5 against 1), so a width spans half as many of the
+  // view's pixels; on the screen, and on a stereoscopic screen, it is unchanged.
+  const auto uploaded = perspective(-0.5f, 0.5f, -0.5f, 0.5f);
+  begin_views({view(-1.f, 1.f, -1.f, 1.f)}, 10.f);
+  EXPECT_NEAR(views::width_scale(GX_AURORA_VIEW_SCENE, 0, uploaded), 0.5f, 1e-6f);
+  EXPECT_NEAR(views::width_scale(GX_AURORA_VIEW_DISTANT, 0, uploaded), 0.5f, 1e-6f);
+  EXPECT_EQ(views::width_scale(GX_AURORA_VIEW_SCREEN, 0, orthographic()), 1.f);
+  views::note_scene_projection(uploaded);
+  EXPECT_NEAR(views::width_scale(GX_AURORA_VIEW_PLANE, 0, orthographic()), 0.5f, 1e-6f);
+
+  AuroraViews screen{};
+  screen.count = 1;
+  screen.views[0] = view(-1.f, 1.f, -1.f, 1.f);
+  screen.screen = true;
+  AuroraSetViews(&screen);
+  views::begin_frame();
+  EXPECT_EQ(views::width_scale(GX_AURORA_VIEW_SCENE, 0, uploaded), 1.f);
 }
 
 TEST_F(GXViewsTest, PlaneViewWithTheCamerasFieldKeepsThePicture) {

@@ -296,6 +296,11 @@ typedef enum _GXAuroraViewKind {
      sees it on the views' plane (at their plane distance) or the draw's own (GXSetViewPlane), keeping its own depth.
      Drawn on the screen before any scene projection. */
   GX_AURORA_VIEW_PLANE = 3,
+  /* Through the camera, infinitely far: as GX_AURORA_VIEW_SCENE, from each view's turn alone (its pose without its
+     move), so that every view sees the draw where the camera, turned as the view is, sees it; a backdrop drawn around
+     the camera, as a sky is, lies beyond everything. A stereoscopic screen's view sees it behind the screen, its picture
+     only moved across. A draw with an orthographic projection is drawn on the screen. */
+  GX_AURORA_VIEW_DISTANT = 4,
 } GXAuroraViewKind;
 
 /**

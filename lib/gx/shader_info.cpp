@@ -567,6 +567,8 @@ struct UniformLayout {
   // The co-planar plane and its window plane, None without.
   size_t coplanar = None;
   size_t projection = 0;
+  // A line's width or a point's size, None for other draws.
+  size_t lineWidth = None;
   // The post-transform texture matrices onto the frame's picture (GXSetTexMtxViewPicture), pictureCount of them: each
   // one's index and place. A draw samples through at most one post-transform matrix for each texture coordinate.
   struct Picture {
@@ -600,6 +602,7 @@ static UniformLayout fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexc
     buf.append(g_gxState.latchedBinormal);
   }
   if (info.lineMode != 0) {
+    layout.lineWidth = buf.size() - start;
     if (info.lineMode == 3) { // GX_POINTS
       buf.append<f32>(static_cast<f32>(g_gxState.pointSize) / 6.f);
       buf.append<f32>(1.0f);
@@ -771,6 +774,12 @@ static u32 build_view_uniforms(ByteBuffer& target, gfx::Range range, const Unifo
     }
     const auto projection = views::projection(kind, view, uploaded);
     std::memcpy(copy + layout.projection, &projection, sizeof(projection));
+    if (layout.lineWidth != UniformLayout::None) {
+      float width = 0.f;
+      std::memcpy(&width, block.data() + layout.lineWidth, sizeof(width));
+      width *= views::width_scale(kind, view, uploaded);
+      std::memcpy(copy + layout.lineWidth, &width, sizeof(width));
+    }
     if (layout.coplanar != UniformLayout::None) {
       const auto& plane = g_gxState.coplanarViewPlanes[view];
       const auto window = coplanar_window_plane(plane);
