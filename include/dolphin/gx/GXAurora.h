@@ -148,6 +148,12 @@ extern "C" {
 #define GX_AURORA_SET_VIEW_PLANE 0x0045
 
 /**
+ * Marks a post-transform texture matrix as a projection onto the frame's picture (GXSetTexMtxViewPicture). Followed by
+ * a u8 matrix index (0 to 19) and four f32s.
+ */
+#define GX_AURORA_SET_VIEW_PICTURE 0x0046
+
+/**
  * Asynchronous readback of EFB points.
  *
  * Command format:
@@ -316,6 +322,17 @@ void GXSetViewDepth(f32 distance, f32 scale);
  * frame.
  */
 void GXSetViewPlane(f32 normalX, f32 normalY, f32 normalZ, f32 distance);
+
+/**
+ * Marks the post-transform texture matrix at id (GX_PTTEXMTX0 to GX_PTTEXMTX19) as a projection of the camera's view
+ * space onto the frame's picture, as a copy of the whole frame holds it: its s and t are the x and y of the camera's
+ * projection in normalised device coordinates, scaled and offset (s = scaleS * x + offsetS, t = scaleT * y + offsetT),
+ * and its q is that projection's w. In a frame's views, a draw through the camera or on the plane that samples through
+ * it takes the projection onto the view's own picture instead: the one the draws through the camera take there (that
+ * of the latest such draw), scaled and offset alike. Each view's copy of the frame holds its own picture. A scale of 0
+ * unmarks it; the mark is kept from frame to frame.
+ */
+void GXSetTexMtxViewPicture(u32 id, f32 scaleS, f32 scaleT, f32 offsetS, f32 offsetT);
 
 typedef struct {
   /* The view's field of view: the tangents of its half-angles, left and down negative. */

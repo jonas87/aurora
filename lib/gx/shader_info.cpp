@@ -567,6 +567,14 @@ struct UniformLayout {
   // The co-planar plane and its window plane, None without.
   size_t coplanar = None;
   size_t projection = 0;
+  // The post-transform texture matrices onto the frame's picture (GXSetTexMtxViewPicture), pictureCount of them: each
+  // one's index and place. A draw samples through at most one post-transform matrix for each texture coordinate.
+  struct Picture {
+    u32 index = 0;
+    size_t offset = 0;
+  };
+  std::array<Picture, MaxTexCoord> pictures{};
+  u32 pictureCount = 0;
 };
 
 static UniformLayout fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
@@ -689,6 +697,9 @@ static UniformLayout fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexc
   }
   for (int i = 0; i < info.usesPTTexMtx.size(); ++i) {
     if (info.usesPTTexMtx.test(i)) {
+      if (g_gxState.viewPictures[i][0] != 0.f && layout.pictureCount < layout.pictures.size()) {
+        layout.pictures[layout.pictureCount++] = {static_cast<u32>(i), buf.size() - start};
+      }
       buf.append(g_gxState.ptTexMtxs[i]);
     }
   }
@@ -732,10 +743,10 @@ static UniformLayout fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexc
 }
 
 // In a frame with views (views.hpp), a draw through the camera or on the plane gets a copy of its uniform block for
-// each view, each at the next aligned offset after the one before, with the view's projection and, for a co-planar
-// draw, the plane as the view sees it. The copies are made from the block as filled aside (build_uniform), since the
-// frame's uniform buffer is mapped GPU memory, slow to read back. Returns the distance from one block to the next, 0
-// without copies.
+// each view, each at the next aligned offset after the one before, with the view's projection, for a co-planar draw
+// the plane as the view sees it, and the matrices onto the frame's picture onto the view's. The copies are made from
+// the block as filled aside (build_uniform), since the frame's uniform buffer is mapped GPU memory, slow to read back.
+// Returns the distance from one block to the next, 0 without copies.
 static u32 build_view_uniforms(ByteBuffer& target, gfx::Range range, const UniformLayout& layout,
                                const ByteBuffer& block) noexcept {
   const auto& frameViews = views::current();
@@ -765,6 +776,13 @@ static u32 build_view_uniforms(ByteBuffer& target, gfx::Range range, const Unifo
       const auto window = coplanar_window_plane(plane);
       std::memcpy(copy + layout.coplanar, &plane, sizeof(plane));
       std::memcpy(copy + layout.coplanar + sizeof(plane), &window, sizeof(window));
+    }
+    for (u32 i = 0; i < layout.pictureCount; ++i) {
+      const auto& picture = layout.pictures[i];
+      Mat3x4<float> matrix;
+      if (views::picture_matrix(view, g_gxState.viewPictures[picture.index], matrix)) {
+        std::memcpy(copy + picture.offset, &matrix, sizeof(matrix));
+      }
     }
   }
   return stride;

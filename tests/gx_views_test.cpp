@@ -182,6 +182,38 @@ TEST_F(GXViewsTest, ViewPlaneRoundTripsThroughTheFifo) {
   EXPECT_EQ(gxState().viewPlane, (Vec4{0.f, 0.6f, -0.8f, 2.f}));
 }
 
+TEST_F(GXViewsTest, ViewPictureRoundTripsThroughTheFifo) {
+  GXSetTexMtxViewPicture(GX_PTTEXMTX12, 0.5f, -0.5f, 0.5f, 0.5f);
+  auto bytes = capture_fifo();
+  reset_gx_state();
+  decode_fifo(bytes);
+  EXPECT_EQ(gxState().viewPictures[12], (Vec4{0.5f, -0.5f, 0.5f, 0.5f}));
+  GXSetTexMtxViewPicture(GX_PTTEXMTX12, 0.f, -0.5f, 0.5f, 0.5f);
+  decode_fifo(capture_fifo());
+  EXPECT_EQ(gxState().viewPictures[12], (Vec4{0.f, 0.f, 0.f, 0.f}));
+}
+
+TEST_F(GXViewsTest, PictureMatrixMapsOntoTheViewsPicture) {
+  const auto scene = perspective(-1.f, 1.f, -0.75f, 0.75f);
+  views::note_scene_projection(scene);
+  // An eye one unit left of the camera, with a wider field to the right than to the left.
+  begin_views({view(-1.2f, 1.4f, -1.1f, 0.9f, 1.f)});
+  const Vec4 mapping{0.5f, -0.5f, 0.5f, 0.5f};
+  aurora::Mat3x4<float> matrix;
+  ASSERT_TRUE(views::picture_matrix(0, mapping, matrix));
+  const auto proj = views::projection(GX_AURORA_VIEW_SCENE, 0, scene);
+  for (const auto& point : {Vec4{0.f, 0.f, -2.f, 1.f}, Vec4{0.7f, -0.4f, -1.5f, 1.f}, Vec4{-3.f, 1.f, -4.f, 1.f}}) {
+    const auto seen = transform(proj, point);
+    const auto dot = [&point](const Vec4<float>& row) {
+      return row[0] * point[0] + row[1] * point[1] + row[2] * point[2] + row[3] * point[3];
+    };
+    const float q = dot(matrix.m2);
+    EXPECT_NEAR(q, seen[3], 1e-5f);
+    EXPECT_NEAR(dot(matrix.m0) / q, 0.5f * seen[0] / seen[3] + 0.5f, 1e-5f);
+    EXPECT_NEAR(dot(matrix.m1) / q, -0.5f * seen[1] / seen[3] + 0.5f, 1e-5f);
+  }
+}
+
 TEST_F(GXViewsTest, OwnPlaneWithTheCamerasFieldKeepsThePicture) {
   const auto scene = perspective(-1.f, 1.f, -0.5f, 0.5f);
   views::note_scene_projection(scene);

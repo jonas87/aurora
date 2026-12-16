@@ -36,5 +36,9 @@ void note_scene_projection(const Mat4x4<float>& uploaded) noexcept;
 // across by the view's shift, from the view's pose; a draw on a screen (GX_AURORA_VIEW_SCREEN) takes it moved across as
 // a point of the scene at its depth is (GXSetViewDepth).
 Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& uploaded) noexcept;
+// A post-transform texture matrix onto one of the frame's views' picture (GXSetTexMtxViewPicture): from the camera's
+// view space through the projection the latest draw through the camera takes in the view, its x and y scaled and offset
+// as mapping says (scaleS, scaleT, offsetS, offsetT) into s and t and its w into q. False before any such draw.
+bool picture_matrix(u32 view, const Vec4<float>& mapping, Mat3x4<float>& matrix) noexcept;
 
 } // namespace aurora::gx::views

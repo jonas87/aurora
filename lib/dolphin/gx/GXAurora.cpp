@@ -77,6 +77,17 @@ void GXSetViewPlane(f32 normalX, f32 normalY, f32 normalZ, f32 distance) {
   GX_WRITE_F32(distance);
 }
 
+void GXSetTexMtxViewPicture(u32 id, f32 scaleS, f32 scaleT, f32 offsetS, f32 offsetT) {
+  CHECK(id >= GX_PTTEXMTX0 && id <= GX_PTTEXMTX19 && (id - GX_PTTEXMTX0) % 3 == 0,
+        "GXSetTexMtxViewPicture: not a post-transform texture matrix: {}", id);
+  GX_WRITE_AURORA(GX_AURORA_SET_VIEW_PICTURE);
+  GX_WRITE_U8((id - GX_PTTEXMTX0) / 3);
+  GX_WRITE_F32(scaleS);
+  GX_WRITE_F32(scaleT);
+  GX_WRITE_F32(offsetS);
+  GX_WRITE_F32(offsetT);
+}
+
 void AuroraSetViews(const AuroraViews* views) { aurora::gx::views::set(views); }
 
 void AuroraReserveCopyTextures(GXTexFmt format, u32 divisor, u32 count, GXBool paletteResults) {

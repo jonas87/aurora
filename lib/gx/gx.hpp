@@ -362,6 +362,10 @@ struct GXState {
   // The plane of the plane draws in the camera's view space (GXSetViewPlane): its normal, away from the camera, and its
   // distance; a distance of 0 takes the views' plane.
   Vec4<float> viewPlane{};
+  // The post-transform texture matrices that project onto the frame's picture (GXSetTexMtxViewPicture): each one's
+  // scales and offsets from the normalised device coordinates to s and t (scaleS, scaleT, offsetS, offsetT), all 0 for
+  // one unmarked.
+  std::array<Vec4<float>, MaxPTTexMtx> viewPictures{};
   // The tangent and binormal of the last vertex sent with GX_NRM_NBT or GX_NRM_NBT3 normals. The
   // transform unit keeps them, and a vertex without them reads the kept ones.
   Vec4<float> latchedTangent{};

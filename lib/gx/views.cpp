@@ -162,4 +162,18 @@ Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& u
   return out;
 }
 
+bool picture_matrix(u32 view, const Vec4<float>& mapping, Mat3x4<float>& matrix) noexcept {
+  if (!g_sceneProjectionKnown) {
+    return false;
+  }
+  const auto scene = projection(GX_AURORA_VIEW_SCENE, view, g_sceneProjection);
+  const auto splat = [](float value) { return Vec4{value, value, value, value}; };
+  matrix = Mat3x4<float>{
+      scene[0] * splat(mapping[0]) + scene[3] * splat(mapping[2]),
+      scene[1] * splat(mapping[1]) + scene[3] * splat(mapping[3]),
+      scene[3],
+  };
+  return true;
+}
+
 } // namespace aurora::gx::views
