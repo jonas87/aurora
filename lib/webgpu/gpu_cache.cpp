@@ -31,9 +31,12 @@ static std::vector<XXH128_hash_t> cache_keys_used;
 static std::vector<uint8_t> compress_buffer;
 #endif
 
-constexpr int CACHE_SCHEMA = 2;
+constexpr int CACHE_SCHEMA = 3;
 // % of rows pruned to trigger a full VACUUM
 constexpr uint64_t VacuumPrunePercentThreshold = 25;
+// How long an entry no run uses is kept. A run uses only the pipelines of its own render targets (a headset's eyes or
+// the window, each with its formats and samples), so the entries of other kinds of runs stay for those.
+constexpr int64_t UnusedSecondsKept = 30 * 24 * 60 * 60;
 
 static std::filesystem::path cache_path() {
   return io::fs_path_from_string(g_config.cachePath) / "dawn_cache.db";
@@ -78,17 +81,36 @@ static bool ensure_schema_up_to_date() {
     return true;
   }
 
-  cmd = fmt::format(
-      R"(DROP TABLE IF EXISTS cache;
+  // Schema 2 lacks the time each entry was last used: its entries are kept, as used now.
+  bool previous = false;
+  cmd = fmt::format("SELECT * FROM aurora_schema WHERE value = {}", CACHE_SCHEMA - 1);
+  ret = sqlite::exec(db, cmd.c_str(), [&previous](int, char**, char**) { previous = true; }, nullptr);
+  if (ret != SQLITE_OK) {
+    Log.error("Failed to check schema table: {}", sqlite3_errmsg(db));
+    return false;
+  }
+
+  if (previous) {
+    cmd = fmt::format(
+        R"(ALTER TABLE cache ADD COLUMN last_used INTEGER NOT NULL DEFAULT 0;
+UPDATE cache SET last_used = unixepoch();
+DELETE FROM aurora_schema;
+INSERT INTO aurora_schema VALUES ({});)",
+        CACHE_SCHEMA);
+  } else {
+    cmd = fmt::format(
+        R"(DROP TABLE IF EXISTS cache;
 CREATE TABLE cache (
   key BLOB PRIMARY KEY NOT NULL,
   value BLOB NOT NULL,
   size INTEGER NOT NULL,
-  compressed INTEGER NOT NULL
+  compressed INTEGER NOT NULL,
+  last_used INTEGER NOT NULL
 );
 DELETE FROM aurora_schema;
 INSERT INTO aurora_schema VALUES ({});)",
-      CACHE_SCHEMA);
+        CACHE_SCHEMA);
+  }
   ret = sqlite::exec(db, cmd.c_str());
   if (ret != SQLITE_OK) {
     Log.error("Failed to update schema: {}", sqlite3_errmsg(db));
@@ -129,8 +151,10 @@ static bool cache_init_core() {
     return false;
   }
 
-  ret = sqlite3_prepare_v3(db, "REPLACE INTO cache (key, value, size, compressed) VALUES (?, ?, ?, ?)", -1,
-                           SQLITE_PREPARE_PERSISTENT, &store_stmt, nullptr);
+  ret = sqlite3_prepare_v3(db,
+                           "REPLACE INTO cache (key, value, size, compressed, last_used) "
+                           "VALUES (?, ?, ?, ?, unixepoch())",
+                           -1, SQLITE_PREPARE_PERSISTENT, &store_stmt, nullptr);
   if (ret != SQLITE_OK) {
     Log.error("Failed to prepare statement: {}", sqlite3_errmsg(db));
     return false;
@@ -383,11 +407,12 @@ void cache_prune() {
     }
     totalRows = *totalRowsResult;
 
-    const auto ret = sqlite::exec(db,
-                                  "DELETE FROM cache "
-                                  "WHERE NOT EXISTS ("
-                                  "  SELECT 1 FROM cache_keys_used WHERE cache_keys_used.key = cache.key"
-                                  ")");
+    // The run's entries are marked used now, and the entries no run has used for long go.
+    const auto prune = fmt::format("UPDATE cache SET last_used = unixepoch() "
+                                   "WHERE key IN (SELECT key FROM cache_keys_used);"
+                                   "DELETE FROM cache WHERE last_used < unixepoch() - {};",
+                                   UnusedSecondsKept);
+    const auto ret = sqlite::exec(db, prune.c_str());
     if (ret != SQLITE_OK) {
       Log.error("Failed to prune dawn cache rows: {}", sqlite3_errmsg(db));
       return;
@@ -402,7 +427,7 @@ void cache_prune() {
     return;
   }
 
-  Log.info("Pruned {} stale Dawn cache entries", deletedRows);
+  Log.info("Pruned {} Dawn cache entries unused for {} days", deletedRows, UnusedSecondsKept / (24 * 60 * 60));
 
   // VACUUM if we removed at least 25% of the rows
   if (totalRows != 0 && static_cast<uint64_t>(deletedRows) * 100ull >= totalRows * VacuumPrunePercentThreshold) {
