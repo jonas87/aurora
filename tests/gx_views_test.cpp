@@ -174,6 +174,34 @@ TEST_F(GXViewsTest, PlaneViewShowsThePictureAtThePlaneDistance) {
   EXPECT_NEAR(centre[1] / centre[3], 0.f, 1e-6f);
 }
 
+TEST_F(GXViewsTest, PlaneViewKeepsAPictureAtTheNearEndInTheDepthRange) {
+  views::note_scene_projection(perspective(-1.f, 1.f, -1.f, 1.f));
+  // The view turned 30 degrees to the left and moved a little forward: it sees the plane nearer than the camera does.
+  AuroraView turned = view(-1.f, 1.f, -1.f, 1.f);
+  const float c = 0.8660254f;
+  const float s = 0.5f;
+  turned.pose[0][0] = c;
+  turned.pose[0][2] = s;
+  turned.pose[2][0] = -s;
+  turned.pose[2][2] = c;
+  turned.pose[2][3] = 0.2f;
+  begin_views({turned}, 10.f);
+  // A flat picture's projection, its z = 0 at the near end of the depth range.
+  auto uploaded = orthographic();
+  uploaded[2] = Vec4{0.f, 0.f, 1.f, 1.f};
+  const auto proj = views::projection(GX_AURORA_VIEW_PLANE, 0, uploaded);
+  for (const auto& point : {Vec4{0.f, 0.f, 0.f, 1.f}, Vec4{0.6f, -0.3f, 0.f, 1.f}, Vec4{-0.9f, 0.8f, 0.f, 1.f}}) {
+    const auto seen = transform(proj, point);
+    ASSERT_GT(seen[3], 0.f);
+    EXPECT_LE(seen[2], seen[3]);
+    EXPECT_NEAR(seen[2] / seen[3], 1.f, 1e-6f);
+  }
+  // Points behind it keep their order and stay in the range.
+  const auto behind = transform(proj, Vec4{0.f, 0.f, -0.5f, 1.f});
+  EXPECT_GT(behind[2] / behind[3], 0.f);
+  EXPECT_LT(behind[2] / behind[3], 1.f);
+}
+
 TEST_F(GXViewsTest, ViewPlaneRoundTripsThroughTheFifo) {
   GXSetViewPlane(0.f, 0.6f, -0.8f, 2.f);
   auto bytes = capture_fifo();

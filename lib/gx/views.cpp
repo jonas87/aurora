@@ -155,10 +155,20 @@ Mat4x4<float> projection(GXAuroraViewKind kind, u32 view, const Mat4x4<float>& u
   };
   const auto toView = multiply(multiply(view_rows(frameView, {}, Vec4{0.f, 0.f, -1.f, 0.f}), pose), plane);
   auto out = multiply(toView, uploaded);
-  // The draw keeps its own depth: its w on the plane is D times its own as seen from the camera (the -z of D * r), so
-  // its depth row times D gives each point the depth the draw gave it, as the views see it from the camera's position,
-  // and nearly so from beside it.
-  out[2] = uploaded[2] * Vec4{distance, distance, distance, distance};
+  // The draw keeps its own depth. The part of its depth row along its w row is the depth it has however far a point
+  // lies (an orthographic draw's at z = 0, a perspective draw's far away): it is kept as it is, along the view's w row.
+  // The rest is times D, as the draw's w on the plane is D times its own as seen from the camera (the -z of D * r).
+  // Each point has the depth the draw gave it as the views see it from the camera's position, and nearly so from
+  // beside it; a draw at that depth, as a flat picture at the range's near end is, keeps it exactly, however much
+  // nearer than D a turned or moved view sees the plane, which would otherwise take it past the range's end.
+  const auto& depth = uploaded[2];
+  const auto& w = uploaded[3];
+  const float wSquared = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] + w[3] * w[3];
+  const float along =
+      wSquared > 0.f ? (depth[0] * w[0] + depth[1] * w[1] + depth[2] * w[2] + depth[3] * w[3]) / wSquared : 0.f;
+  for (size_t c = 0; c < 4; ++c) {
+    out[2][c] = along * out[3][c] + distance * (depth[c] - along * w[c]);
+  }
   return out;
 }
 
