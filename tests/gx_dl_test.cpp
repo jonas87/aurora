@@ -366,3 +366,33 @@ TEST_F(GXFifoTest, BeginIndexed_RecordsDisplayList) {
   EXPECT_EQ(aurora::gfx::g_testLastDraw.vtxCount, 3u);
   EXPECT_EQ(aurora::gfx::g_testLastDraw.indexCount, 3u);
 }
+
+TEST_F(GXFifoTest, Quads_ThreeVerticesPastTheLastQuadDrawATriangle) {
+  GXClearVtxDesc();
+  GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+  GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_U8, 0);
+  const auto state = flush_and_capture();
+
+  // The hardware draws a quad's first triangle once its third vertex arrives; one or two vertices draw nothing.
+  struct Case {
+    u16 vertices;
+    u32 drawnVertices;
+    u32 indices;
+  };
+  for (const Case& c : {Case{3, 3, 3}, Case{6, 4, 6}, Case{7, 7, 9}}) {
+    GXBegin(GX_QUADS, GX_VTXFMT0, c.vertices);
+    for (u16 i = 0; i < c.vertices; ++i) {
+      GXPosition3u8(static_cast<u8>(i), static_cast<u8>(i + 1), static_cast<u8>(i + 2));
+    }
+    GXEnd();
+    const auto draw = capture_fifo();
+
+    reset_gx_state();
+    decode_fifo(state);
+    aurora::gfx::g_testDrawCount = 0;
+    decode_fifo(draw);
+    EXPECT_EQ(aurora::gfx::g_testDrawCount, 1u) << c.vertices << " vertices";
+    EXPECT_EQ(aurora::gfx::g_testLastDraw.vtxCount, c.drawnVertices) << c.vertices << " vertices";
+    EXPECT_EQ(aurora::gfx::g_testLastDraw.indexCount, c.indices) << c.vertices << " vertices";
+  }
+}

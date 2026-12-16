@@ -31,9 +31,12 @@ u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxC
     return reinterpret_cast<u16*>(buf.append_uninitialized(count * sizeof(u16)));
   };
   if (prim == GX_QUADS) {
-    const u32 count = ((u32(vtxCount) + 3) / 4) * 6;
+    // A quad's first triangle is drawn once its third vertex arrives: three vertices past the last whole quad make
+    // one more triangle (trunc_vtx_count keeps them).
+    const u16 whole = vtxCount & ~3;
+    const u32 count = u32(whole) / 4 * 6 + (vtxCount - whole == 3 ? 3 : 0);
     u16* out = reserve(count);
-    for (u16 v = 0; v < vtxCount; v += 4) {
+    for (u16 v = 0; v < whole; v += 4) {
       const u16 idx0 = vtxStart + v;
       *out++ = idx0;
       *out++ = idx0 + 1;
@@ -41,6 +44,12 @@ u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxC
       *out++ = idx0 + 2;
       *out++ = idx0 + 3;
       *out++ = idx0;
+    }
+    if (vtxCount - whole == 3) {
+      const u16 idx0 = vtxStart + whole;
+      *out++ = idx0;
+      *out++ = idx0 + 1;
+      *out++ = idx0 + 2;
     }
     return static_cast<u16>(count);
   }
@@ -497,7 +506,8 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
 static constexpr u16 trunc_vtx_count(GXPrimitive prim, u16 vtxCount) noexcept {
   switch (prim) {
   case GX_QUADS:
-    return vtxCount & ~3;
+    // Three vertices past the last whole quad draw its first triangle, as the hardware does.
+    return (vtxCount & 3) == 3 ? vtxCount : vtxCount & ~3;
   case GX_TRIANGLES:
     return vtxCount - vtxCount % 3;
   case GX_TRIANGLESTRIP:
