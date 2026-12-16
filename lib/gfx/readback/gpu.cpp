@@ -1,5 +1,6 @@
 #include "gpu.hpp"
 
+#include "../encoding.hpp"
 #include "../frame_packet.hpp"
 #include "../../webgpu/gpu.hpp"
 #include "../../webgpu/gpu_prof.hpp"
@@ -141,7 +142,7 @@ void encode_job(const wgpu::CommandEncoder& cmd, detail::FramePacket& frame, con
     };
     const wgpu::Extent3D size{job->colorWidth, job->colorHeight, 1};
     cmd.CopyTextureToBuffer(&source, &destination, &size);
-    frame.afterSubmitCallbacks.emplace_back([job] { map_job(job); });
+    detail::add_after_submit(frame, [job] { map_job(job); });
     return;
   }
   if (!supported()) {
@@ -165,7 +166,7 @@ void encode_job(const wgpu::CommandEncoder& cmd, detail::FramePacket& frame, con
     const webgpu::gpu_prof::Zone zone{cmd, "Readback transfer"};
     cmd.CopyBufferToBuffer(scratch, 0, job->buffer, 0, job->outputBytes);
   }
-  frame.afterSubmitCallbacks.emplace_back([job] { map_job(job); });
+  detail::add_after_submit(frame, [job] { map_job(job); });
 }
 
 } // namespace aurora::gfx::readback::gpu

@@ -12,6 +12,7 @@
 
 #include <absl/container/flat_hash_map.h>
 #include <algorithm>
+#include <mutex>
 
 #include "texture_convert.hpp"
 
@@ -425,6 +426,8 @@ static wgpu::RenderPipeline g_depthSnapshotPipelineMS;
 static wgpu::RenderPipeline g_depthResolvePipeline;
 static wgpu::Texture g_depthResolveTexture;
 static wgpu::TextureView g_depthResolveView;
+// A frame's views are encoded side by side (encode_views): one of them makes the resolve texture anew.
+static std::mutex g_depthResolveMutex;
 
 static wgpu::BindGroupLayout create_depth_snapshot_layout(bool multisampled, const char* label) {
   const std::array entries{
@@ -854,17 +857,22 @@ wgpu::TextureView resolve_depth(const wgpu::CommandEncoder& cmd, const wgpu::Tex
   if (!g_depthResolvePipeline) {
     return {};
   }
-  if (!g_depthResolveTexture || g_depthResolveTexture.GetWidth() != width ||
-      g_depthResolveTexture.GetHeight() != height) {
-    const wgpu::TextureDescriptor textureDescriptor{
-        .label = "Depth Resolve",
-        .usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding,
-        .dimension = wgpu::TextureDimension::e2D,
-        .size = {.width = width, .height = height, .depthOrArrayLayers = 1},
-        .format = webgpu::g_graphicsConfig.depthFormat,
-    };
-    g_depthResolveTexture = g_device.CreateTexture(&textureDescriptor);
-    g_depthResolveView = g_depthResolveTexture.CreateView();
+  wgpu::TextureView resolveView;
+  {
+    std::lock_guard lock{g_depthResolveMutex};
+    if (!g_depthResolveTexture || g_depthResolveTexture.GetWidth() != width ||
+        g_depthResolveTexture.GetHeight() != height) {
+      const wgpu::TextureDescriptor textureDescriptor{
+          .label = "Depth Resolve",
+          .usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding,
+          .dimension = wgpu::TextureDimension::e2D,
+          .size = {.width = width, .height = height, .depthOrArrayLayers = 1},
+          .format = webgpu::g_graphicsConfig.depthFormat,
+      };
+      g_depthResolveTexture = g_device.CreateTexture(&textureDescriptor);
+      g_depthResolveView = g_depthResolveTexture.CreateView();
+    }
+    resolveView = g_depthResolveView;
   }
 
   const std::array bindGroupEntries{
@@ -883,7 +891,7 @@ wgpu::TextureView resolve_depth(const wgpu::CommandEncoder& cmd, const wgpu::Tex
   // A region keeps the cost to the pixels a copy reads: a game's depth copies are often small (a light's occlusion
   // test), and a whole resolve of a large multisampled buffer for each one adds up to milliseconds a frame.
   const wgpu::RenderPassDepthStencilAttachment depthAttachment{
-      .view = g_depthResolveView,
+      .view = resolveView,
       .depthLoadOp = region != nullptr ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear,
       .depthStoreOp = wgpu::StoreOp::Store,
       .depthClearValue = 0.f,
@@ -908,7 +916,7 @@ wgpu::TextureView resolve_depth(const wgpu::CommandEncoder& cmd, const wgpu::Tex
   pass.SetBindGroup(0, bindGroup);
   pass.Draw(3);
   pass.End();
-  return g_depthResolveView;
+  return resolveView;
 }
 
 } // namespace aurora::gfx::tex_copy_conv

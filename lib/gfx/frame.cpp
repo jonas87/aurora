@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -89,8 +90,11 @@ const wgpu::Texture& view_texture(uint32_t view, const webgpu::TextureWithSample
 // A frame with views, at its end: its ops encoded for each view, the view's picture copied out after them, then for
 // the flat frame, which leaves every target as the flat frame leaves it for the present, the readbacks and the frames
 // after. With its views alone the first view is encoded last, in the flat frame's place.
+// On a device whose calls are synchronized (ImplicitDeviceSynchronization), the first encoding goes into the frame's
+// encoder while another thread encodes the others into an encoder of its own: the two are submitted in that order, and
+// the frame's encoder is then a new one for what the frame adds after them.
 void encode_views(wgpu::CommandEncoder& encoder, detail::FramePacket& packet) {
-  for (uint32_t step = 0; step < packet.viewCount; ++step) {
+  const auto encodeStep = [&packet](wgpu::CommandEncoder& target, uint32_t step) {
     const uint32_t view = packet.viewsAlone ? packet.viewCount - 1 - step : step;
     const detail::Encoding encoding{
         .view = view,
@@ -98,22 +102,46 @@ void encode_views(wgpu::CommandEncoder& encoder, detail::FramePacket& packet) {
         .last = packet.viewsAlone && view == 0,
     };
     for (const auto& op : packet.ops) {
-      detail::encode_op(encoder, packet, op, encoding);
+      detail::encode_op(target, packet, op, encoding);
     }
     const auto& source = packet.viewSource;
     if (source.texture) {
       const wgpu::TexelCopyTextureInfo from{.texture = source.texture};
       const wgpu::TexelCopyTextureInfo to{.texture = view_texture(view, source)};
       const wgpu::Extent3D size{source.size.width, source.size.height, 1};
-      encoder.CopyTextureToTexture(&from, &to, &size);
+      target.CopyTextureToTexture(&from, &to, &size);
     }
-  }
-  if (packet.viewsAlone) {
+  };
+  const auto encodeOthers = [&packet, &encodeStep](wgpu::CommandEncoder& target) {
+    for (uint32_t step = 1; step < packet.viewCount; ++step) {
+      encodeStep(target, step);
+    }
+    if (!packet.viewsAlone) {
+      for (const auto& op : packet.ops) {
+        detail::encode_op(target, packet, op, {.view = FlatView, .first = false, .last = true});
+      }
+    }
+  };
+#ifdef TRACY_ENABLE
+  // The GPU profiler records its zones in order, on one thread.
+  constexpr bool sideBySide = false;
+#else
+  const bool sideBySide = webgpu::g_device.HasFeature(wgpu::FeatureName::ImplicitDeviceSynchronization);
+#endif
+  if (!sideBySide || (packet.viewCount < 2 && packet.viewsAlone)) {
+    encodeStep(encoder, 0);
+    encodeOthers(encoder);
     return;
   }
-  for (const auto& op : packet.ops) {
-    detail::encode_op(encoder, packet, op, {.view = FlatView, .first = false, .last = true});
-  }
+  constexpr wgpu::CommandEncoderDescriptor OthersDescriptor{.label = "Later views encoder"};
+  auto others = webgpu::g_device.CreateCommandEncoder(&OthersDescriptor);
+  auto encodingOthers = std::async(std::launch::async, [&encodeOthers, &others] { encodeOthers(others); });
+  encodeStep(encoder, 0);
+  encodingOthers.get();
+  const std::array commands{encoder.Finish(), others.Finish()};
+  webgpu::g_queue.Submit(commands.size(), commands.data());
+  constexpr wgpu::CommandEncoderDescriptor EncoderDescriptor{.label = "Redraw encoder"};
+  encoder = webgpu::g_device.CreateCommandEncoder(&EncoderDescriptor);
 }
 } // namespace
 using namespace detail;

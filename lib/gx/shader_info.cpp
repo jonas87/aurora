@@ -733,12 +733,12 @@ static UniformLayout fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexc
 
 // In a frame with views (views.hpp), a draw through the camera or on the plane gets a copy of its uniform block for
 // each view, each at the next aligned offset after the one before, with the view's projection and, for a co-planar
-// draw, the plane as the view sees it. Returns the distance from one block to the next, 0 without copies.
-static u32 build_view_uniforms(ByteBuffer& target, gfx::Range range, const UniformLayout& layout) noexcept {
+// draw, the plane as the view sees it. The copies are made from the block as filled aside (build_uniform), since the
+// frame's uniform buffer is mapped GPU memory, slow to read back. Returns the distance from one block to the next, 0
+// without copies.
+static u32 build_view_uniforms(ByteBuffer& target, gfx::Range range, const UniformLayout& layout,
+                               const ByteBuffer& block) noexcept {
   const auto& frameViews = views::current();
-  if (frameViews.count == 0) {
-    return 0;
-  }
   const auto kind = views::draw_kind();
   const auto uploaded = uploaded_projection();
   if (kind == GX_AURORA_VIEW_SCENE) {
@@ -747,26 +747,24 @@ static u32 build_view_uniforms(ByteBuffer& target, gfx::Range range, const Unifo
   if (kind == GX_AURORA_VIEW_SCREEN && (!frameViews.screen || g_gxState.viewDepth == 0.f)) {
     return 0;
   }
-  // The flat block, kept aside while the copies are appended to the same buffer.
-  static std::vector<u8> block;
-  block.assign(target.data() + range.offset, target.data() + range.offset + range.size);
   u32 stride = 0;
   for (u32 view = 0; view < frameViews.count; ++view) {
     size_t begin = 0;
     if (gfx::begin_uniform(begin) == nullptr) {
       return 0;
     }
-    target.append(block.data(), block.size());
+    auto* copy = target.append_uninitialized(block.size());
+    std::memcpy(copy, block.data(), block.size());
     if (view == 0) {
       stride = static_cast<u32>(begin - range.offset);
     }
     const auto projection = views::projection(kind, view, uploaded);
-    std::memcpy(target.data() + begin + layout.projection, &projection, sizeof(projection));
+    std::memcpy(copy + layout.projection, &projection, sizeof(projection));
     if (layout.coplanar != UniformLayout::None) {
       const auto& plane = g_gxState.coplanarViewPlanes[view];
       const auto window = coplanar_window_plane(plane);
-      std::memcpy(target.data() + begin + layout.coplanar, &plane, sizeof(plane));
-      std::memcpy(target.data() + begin + layout.coplanar + sizeof(plane), &window, sizeof(window));
+      std::memcpy(copy + layout.coplanar, &plane, sizeof(plane));
+      std::memcpy(copy + layout.coplanar + sizeof(plane), &window, sizeof(window));
     }
   }
   return stride;
@@ -774,16 +772,25 @@ static u32 build_view_uniforms(ByteBuffer& target, gfx::Range range, const Unifo
 
 gfx::Range build_uniform(const ShaderInfo& info, u32& viewStride) noexcept {
   ZoneScoped;
-  // Written straight into the frame's uniform buffer.
   viewStride = 0;
   size_t begin = 0;
   ByteBuffer* target = gfx::begin_uniform(begin);
   if (target == nullptr) {
     return {};
   }
-  const auto layout = fill_uniform(*target, info);
+  if (views::current().count == 0) {
+    // Written straight into the frame's uniform buffer.
+    fill_uniform(*target, info);
+    return gfx::end_uniform(begin, *target);
+  }
+  // With views the block is filled aside, then copied in as the flat frame's and for each view (build_view_uniforms).
+  static ByteBuffer block;
+  block.clear();
+  const auto layout = fill_uniform(block, info);
+  auto* flat = target->append_uninitialized(block.size());
+  std::memcpy(flat, block.data(), block.size());
   const auto range = gfx::end_uniform(begin, *target);
-  viewStride = build_view_uniforms(*target, range, layout);
+  viewStride = build_view_uniforms(*target, range, layout, block);
   return range;
 }
 } // namespace aurora::gx

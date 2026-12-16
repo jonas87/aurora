@@ -20,6 +20,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,11 +34,14 @@ using webgpu::g_queue;
 
 namespace {
 constexpr Module Log{"aurora::gfx"};
-WGPURenderPipeline g_currentPipeline = nullptr;
-DrawPassState g_drawPassState;
-uint32_t g_currentView = FlatView;
+// What an encoding has bound and is encoding for, each thread's own: a frame's views are encoded side by side
+// (encode_views).
+thread_local WGPURenderPipeline g_currentPipeline = nullptr;
+thread_local DrawPassState g_drawPassState;
+thread_local uint32_t g_currentView = FlatView;
 // The encoder of the last draw command in the pass: another kind of draw sets the pass's state its own way.
-DrawEncoder g_lastDrawEncoder = nullptr;
+thread_local DrawEncoder g_lastDrawEncoder = nullptr;
+std::mutex g_afterSubmitMutex;
 
 void forget_draw_state() {
   g_drawPassState = {};
@@ -108,7 +112,7 @@ void execute_encoder_task(wgpu::CommandEncoder& cmd, FramePacket& frame, const E
     const auto payloadSize = task.payloadSize;
     const auto callback = taskType->afterSubmit;
     const auto userdata = taskType->userdata;
-    frame.afterSubmitCallbacks.emplace_back([payload, payloadSize, callback, userdata] {
+    add_after_submit(frame, [payload, payloadSize, callback, userdata] {
       const EncoderTaskCompletionContext completionContext{
           .device = g_device,
           .queue = g_queue,
@@ -480,10 +484,16 @@ void encode_array_fills(wgpu::CommandEncoder& cmd, const FramePacket& frame, con
   copy_array_fills(cmd, frame, op);
 }
 
+void add_after_submit(FramePacket& frame, AfterSubmitCallback callback) {
+  std::lock_guard lock{g_afterSubmitMutex};
+  frame.afterSubmitCallbacks.emplace_back(std::move(callback));
+}
+
 void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op, Encoding encoding) {
   g_currentView = encoding.view;
-  copy_staging_to_high_water(cmd, frame, op);
+  // The first encoding copies all the frame's staging data: the others are submitted after it.
   if (encoding.first) {
+    copy_staging_to_high_water(cmd, frame, op);
     copy_array_fills(cmd, frame, op);
   }
   switch (op.type) {
