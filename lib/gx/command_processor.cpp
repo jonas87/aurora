@@ -1041,6 +1041,8 @@ void handle_aurora(ByteReader& reader) noexcept {
     g_gxState.texCopyFmt = static_cast<GXTexFmt>(reader.read<u32>());
     g_gxState.texCopyMipmap = reader.read<u8>() != 0;
     g_gxState.texCopyDstWide = true;
+  } else if (subCmd == GX_AURORA_SET_TEX_COPY_LOGICAL) {
+    g_gxState.texCopyLogical = reader.read<u8>() != 0;
   } else if (subCmd == GX_AURORA_LOAD_COPY_DEST) {
     g_gxState.texCopyDest = reinterpret_cast<const void*>(reader.read<u64>());
   } else if (subCmd == GX_AURORA_LOAD_DISP_COPY_SRC) {

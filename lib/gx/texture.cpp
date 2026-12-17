@@ -162,12 +162,14 @@ struct SpareTexture {
 };
 
 // A reservation: count spares for copies in format whose destination is the logical frame buffer divided by divisor,
-// and as many palette results; width and height are the render target size of the spares made last.
+// and as many palette results, for copies at the render scale or, with logical, at their logical size; width and height
+// are the size of the spares made last.
 struct CopyReservation {
   GXTexFmt format;
   u32 divisor;
   u32 count;
   bool paletteResults;
+  bool logical;
   u32 width = 0;
   u32 height = 0;
 };
@@ -823,13 +825,13 @@ GXState::CopyTextureRef resolve_copy_texture(const GXState::CopyTextureKey& key)
   return current;
 }
 
-void reserve_copy_textures(GXTexFmt format, u32 divisor, u32 count, bool paletteResults) noexcept {
+void reserve_copy_textures(GXTexFmt format, u32 divisor, u32 count, bool paletteResults, bool logical) noexcept {
   std::lock_guard lock{s_spareMutex};
   divisor = std::max<u32>(divisor, 1);
   // A reservation made again (a game that reserves at each level's start) sets its count anew rather than adding.
   for (auto& reservation : s_copyReservations) {
     if (reservation.format == format && reservation.divisor == divisor &&
-        reservation.paletteResults == paletteResults) {
+        reservation.paletteResults == paletteResults && reservation.logical == logical) {
       reservation.count = count;
       return;
     }
@@ -839,6 +841,7 @@ void reserve_copy_textures(GXTexFmt format, u32 divisor, u32 count, bool palette
       .divisor = divisor,
       .count = count,
       .paletteResults = paletteResults,
+      .logical = logical,
   });
 }
 
@@ -851,8 +854,10 @@ void refill_reserved_copy_textures() noexcept {
   for (size_t index = 0; index < s_copyReservations.size(); ++index) {
     auto& reservation = s_copyReservations[index];
     // The size a copy with this destination gets (copy_tex).
+    const u32 copyWidth = logicalWidth / reservation.divisor;
+    const u32 copyHeight = logicalHeight / reservation.divisor;
     const auto [width, height] =
-        scale_copy_dst(logicalWidth / reservation.divisor, logicalHeight / reservation.divisor);
+        reservation.logical ? Vec2<uint32_t>{copyWidth, copyHeight} : scale_copy_dst(copyWidth, copyHeight);
     if (width == reservation.width && height == reservation.height) {
       continue;
     }

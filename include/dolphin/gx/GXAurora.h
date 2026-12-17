@@ -153,6 +153,9 @@ extern "C" {
  */
 #define GX_AURORA_SET_VIEW_PICTURE 0x0046
 
+/** Sets whether the texture copies that follow keep their logical size (GXSetTexCopyLogical). Followed by a u8. */
+#define GX_AURORA_SET_TEX_COPY_LOGICAL 0x0047
+
 /**
  * Asynchronous readback of EFB points.
  *
@@ -247,10 +250,20 @@ void AuroraSetDrawsBlocking(bool blocking);
 /**
  * Keeps count textures ready for texture copies (GXCopyTex) in format whose destination size (GXSetTexCopyDst) is the
  * frame buffer's divided by divisor (2 for a copy of the whole frame through the box filter) and, with paletteResults,
- * as many for reading such copies through a palette. They are created at a frame's start whenever their size changes,
- * so that the first such copy takes one instead of creating its texture in its frame.
+ * as many for reading such copies through a palette. With logical, they are for copies at their logical size
+ * (GXSetTexCopyLogical). They are created at a frame's start whenever their size changes, so that the first such copy
+ * takes one instead of creating its texture in its frame.
  */
-void AuroraReserveCopyTextures(GXTexFmt format, u32 divisor, u32 count, GXBool paletteResults);
+void AuroraReserveCopyTextures(GXTexFmt format, u32 divisor, u32 count, GXBool paletteResults, GXBool logical);
+
+/**
+ * Sets whether the texture copies that follow (GXCopyTex) keep their logical size, their destination's
+ * (GXSetTexCopyDst), rather than taking Aurora's render scale: their texels are as large in the frame as on the
+ * hardware, the box filter averaging all the render target's pixels each one covers. A mask read through a palette
+ * then keeps the soft edges its texels' filtering gave it, where a scaled copy's hard edges are those of its texels'
+ * footprints, squares much larger than its texels. FIFO state, off by default.
+ */
+void GXSetTexCopyLogical(GXBool logical);
 
 /**
  * Sets the actual render viewport in native framebuffer coordinates.

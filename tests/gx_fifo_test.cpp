@@ -3917,6 +3917,24 @@ TEST_F(GXFifoTest, TexCopyDst_ConsumesMipmapFlag) {
   EXPECT_FALSE(g_gxState.colorUpdate);
 }
 
+TEST_F(GXFifoTest, TexCopyLogical_IsFifoStateUntilSetAgain) {
+  GXSetTexCopyLogical(GX_TRUE);
+  GXSetTexCopyDst(64, 32, GX_TF_RGBA8, GX_TRUE);
+  auto bytes = capture_fifo();
+
+  reset_gx_state();
+  decode_fifo(bytes);
+
+  EXPECT_TRUE(g_gxState.texCopyLogical);
+  EXPECT_EQ(g_gxState.texCopyDstWidth, 64u);
+
+  GXSetTexCopyLogical(GX_FALSE);
+  bytes = capture_fifo();
+  decode_fifo(bytes);
+
+  EXPECT_FALSE(g_gxState.texCopyLogical);
+}
+
 // ============================================================================
 // GXSetCopyClear (BP 0x4F-0x51) - Clear color and depth
 // ============================================================================

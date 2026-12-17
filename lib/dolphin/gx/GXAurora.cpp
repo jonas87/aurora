@@ -90,8 +90,13 @@ void GXSetTexMtxViewPicture(u32 id, f32 scaleS, f32 scaleT, f32 offsetS, f32 off
 
 void AuroraSetViews(const AuroraViews* views) { aurora::gx::views::set(views); }
 
-void AuroraReserveCopyTextures(GXTexFmt format, u32 divisor, u32 count, GXBool paletteResults) {
-  aurora::gx::texture::reserve_copy_textures(format, divisor, count, paletteResults != GX_FALSE);
+void AuroraReserveCopyTextures(GXTexFmt format, u32 divisor, u32 count, GXBool paletteResults, GXBool logical) {
+  aurora::gx::texture::reserve_copy_textures(format, divisor, count, paletteResults != GX_FALSE, logical != GX_FALSE);
+}
+
+void GXSetTexCopyLogical(GXBool logical) {
+  GX_WRITE_AURORA(GX_AURORA_SET_TEX_COPY_LOGICAL);
+  GX_WRITE_U8(logical != GX_FALSE);
 }
 
 void GXSetViewportRender(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz) {

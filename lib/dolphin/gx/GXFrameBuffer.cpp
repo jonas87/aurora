@@ -102,9 +102,12 @@ void copy_tex(const void* dest, GXBool clear) noexcept {
     const float scale = static_cast<float>(rect.width) / static_cast<float>(g_gxState.texCopySrc.width);
     boxFilterTaps = std::max<u32>(2, static_cast<u32>(std::lround(2.f * scale)));
   }
-  // The copy's own texture at its address, sized by its destination.
+  // The copy's own texture at its address, sized by its destination: at the render scale, or at its logical size
+  // (GXSetTexCopyLogical), where the box filter's footprint is each texel's own.
   const auto ownTexture = [&] {
-    const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
+    const auto [dstWidth, dstHeight] =
+        g_gxState.texCopyLogical ? Vec2<uint32_t>{g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight}
+                                 : scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
     const auto copy = texture::resolve_copy_texture({
         .dest = dest,
         .width = dstWidth,
