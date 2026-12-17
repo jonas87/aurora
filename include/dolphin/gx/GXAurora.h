@@ -153,8 +153,11 @@ extern "C" {
  */
 #define GX_AURORA_SET_VIEW_PICTURE 0x0046
 
-/** Sets whether the texture copies that follow keep their logical size (GXSetTexCopyLogical). Followed by a u8. */
-#define GX_AURORA_SET_TEX_COPY_LOGICAL 0x0047
+/**
+ * Sets whether the box filter's footprint in the texture copies that follow is round (GXSetTexCopyRoundBox). Followed
+ * by a u8.
+ */
+#define GX_AURORA_SET_TEX_COPY_ROUND_BOX 0x0047
 
 /**
  * Asynchronous readback of EFB points.
@@ -250,20 +253,20 @@ void AuroraSetDrawsBlocking(bool blocking);
 /**
  * Keeps count textures ready for texture copies (GXCopyTex) in format whose destination size (GXSetTexCopyDst) is the
  * frame buffer's divided by divisor (2 for a copy of the whole frame through the box filter) and, with paletteResults,
- * as many for reading such copies through a palette. With logical, they are for copies at their logical size
- * (GXSetTexCopyLogical). They are created at a frame's start whenever their size changes, so that the first such copy
- * takes one instead of creating its texture in its frame.
+ * as many for reading such copies through a palette. They are created at a frame's start whenever their size changes,
+ * so that the first such copy takes one instead of creating its texture in its frame.
  */
-void AuroraReserveCopyTextures(GXTexFmt format, u32 divisor, u32 count, GXBool paletteResults, GXBool logical);
+void AuroraReserveCopyTextures(GXTexFmt format, u32 divisor, u32 count, GXBool paletteResults);
 
 /**
- * Sets whether the texture copies that follow (GXCopyTex) keep their logical size, their destination's
- * (GXSetTexCopyDst), rather than taking Aurora's render scale: their texels are as large in the frame as on the
- * hardware, the box filter averaging all the render target's pixels each one covers. A mask read through a palette
- * then keeps the soft edges its texels' filtering gave it, where a scaled copy's hard edges are those of its texels'
- * footprints, squares much larger than its texels. FIFO state, off by default.
+ * Sets whether the box filter of the texture copies that follow (GXCopyTex, GXSetTexCopyDst's mipmap flag) averages
+ * the render target's pixels within the disc its footprint of 2x2 logical pixels holds, rather than the whole square.
+ * At Aurora's render scale a footprint is many pixels across: a mask read through a palette, any pixel of its target
+ * in a footprint taking the texel whole, grows each target pixel into a square that large, its edges hard squares where
+ * the hardware's two-pixel texels were filtered into a soft outline. Through the disc it grows round, as that outline
+ * is. At the hardware's resolution (2x2 pixels) the disc holds the whole square. FIFO state, off by default.
  */
-void GXSetTexCopyLogical(GXBool logical);
+void GXSetTexCopyRoundBox(GXBool round);
 
 /**
  * Sets the actual render viewport in native framebuffer coordinates.

@@ -446,8 +446,8 @@ struct GXState {
   bool texCopyDstWide = false;
   // The copy's box filter (GXSetTexCopyDst's mipmap flag): each texel averages 2x2 source pixels.
   bool texCopyMipmap = false;
-  // Copies keep their logical size rather than taking the render scale (GXSetTexCopyLogical).
-  bool texCopyLogical = false;
+  // The box filter's footprint at the render scale is the disc within its square (GXSetTexCopyRoundBox).
+  bool texCopyRoundBox = false;
   const void* texCopyDest = nullptr;
   absl::flat_hash_map<const void*, CopyTextureRef> copyTextures;
   gfx::ClipRect dispCopySrc{0, 0, 640, 480};

@@ -1191,8 +1191,9 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
       .offset = {static_cast<float>(rect.x) / srcW, static_cast<float>(rect.y) / srcH},
       .scale = {static_cast<float>(rect.width) / srcW, static_cast<float>(rect.height) / srcH},
       .opaqueAlpha = !gx::efb_has_alpha(sourceFormat),
-      .boxTaps = boxFilterTaps,
+      .boxTaps = boxFilterTaps & ~BoxFilterRound,
       .srcTexel = {1.f / srcW, 1.f / srcH},
+      .boxRound = (boxFilterTaps & BoxFilterRound) != 0,
   };
   prevPass.resolveUniformRange = push_uniform(uniforms);
   enqueue_pass(current_frame_packet(), g_recorder.currentRenderPass);

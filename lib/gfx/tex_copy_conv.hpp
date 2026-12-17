@@ -18,11 +18,12 @@ struct alignas(16) Uniforms {
   Vec2<float> scale{1.f, 1.f};
   uint32_t opaqueAlpha = 0;
   // The box filter: 0 for none, else the source pixels per side each texel averages; the size of
-  // a source pixel in texture coordinates.
+  // a source pixel in texture coordinates; whether the footprint is the disc within its square.
   uint32_t boxTaps = 0;
   Vec2<float> srcTexel;
+  uint32_t boxRound = 0;
 };
-static_assert(sizeof(Uniforms) == 32);
+static_assert(sizeof(Uniforms) == 48);
 
 struct ConvRequest {
   GXTexFmt fmt;
